@@ -1,2 +1,11 @@
 #!/bin/bash
+# 卸载前置（root 执行）：先停服务，再按卸载向导的“保留数据”开关决定是否清除数据。
+# 向导字段（cd_keep_data）在 uninstall_init 里可用（与 rustdesk.server.fpk 真机验证的约定一致）。
+# 用 /var/apps/<应用名>/cmd/main 的绝对路径：TRIM_APPDEST 在部分生命周期里是带 ".." 的软链接。
+set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+"/var/apps/${TRIM_APPNAME:-crossdesk-server}/cmd/main" stop >/dev/null 2>&1 || true
+if [ "${cd_keep_data:-true}" != "true" ] && [ -n "${TRIM_PKGVAR:-}" ]; then
+  rm -rf "${TRIM_PKGVAR:?}"/*
+fi
 exit 0

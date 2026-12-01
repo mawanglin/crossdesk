@@ -1,8 +1,6 @@
 #!/bin/bash
+# 卸载收尾：只清运行期文件（pid、状态、socket）。数据的保留与删除由 uninstall_init 决定。
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 rm -rf "$RUN_DIR" "$APP_SOCK"
-if [ "${cd_keep_data:-true}" = "false" ]; then
-  rm -rf "${VAR:?}"/*
-fi
 exit 0
