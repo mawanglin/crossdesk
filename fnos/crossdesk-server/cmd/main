@@ -1,0 +1,165 @@
+#!/bin/bash
+# start | stop | restart | status
+# 三个进程各由一个监管循环（supervise）运行：异常退出最多重启 3 次（间隔 1、2、4 秒），
+# 之后在 run/<名字>.state 里记下 failed:<退出码>。监管循环用 setsid 起在独立进程组里，
+# pid 文件记的是监管进程 pid（同时是进程组 id），stop 时整组结束。
+# start/stop/restart 用 flock 串行化，避免连点“保存/重启”时多个 cmd/main 交错。
+# state 取值：running | stopped | skipped（配置未就绪或前置条件不满足，没有启动）| failed:<退出码>
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+# shellcheck disable=SC2329  # 经 declare -f 传给 setsid 起的子 shell 调用
+supervise() {  # supervise <名字> <命令...>
+  local name="$1"; shift
+  local tries=0 delay=1 rc
+  while :; do
+    echo running > "${RUN_DIR}/${name}.state"
+    "$@" >> "${LOG_DIR}/${name}.log" 2>&1
+    rc=$?
+    [ -f "${RUN_DIR}/stopping" ] && { echo stopped > "${RUN_DIR}/${name}.state"; exit 0; }
+    log_msg "${name} 退出，退出码 ${rc}"
+    if [ "$tries" -ge 3 ]; then
+      echo "failed:${rc}" > "${RUN_DIR}/${name}.state"
+      exit 1
+    fi
+    tries=$((tries + 1)); sleep "$delay"; delay=$((delay * 2))
+  done
+}
+
+set_state() { echo "$2" > "${RUN_DIR}/$1.state"; }
+
+pid_alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+
+start_one() {  # start_one <名字> <命令...>
+  local name="$1"; shift
+  local pidf="${RUN_DIR}/${name}.pid"
+  pid_alive "$pidf" && return 0
+  # 9>&- ：不让监管进程继承锁文件描述符，否则锁会被长期占住
+  setsid bash -c "$(declare -f supervise log_msg); RUN_DIR='${RUN_DIR}' LOG_DIR='${LOG_DIR}' LOG_FILE='${LOG_FILE}'; supervise \"\$@\"" \
+    _ "$name" "$@" < /dev/null > /dev/null 2>&1 9>&- &
+  echo $! > "$pidf"
+  log_msg "${name} 已启动（监管进程 $!）"
+}
+
+stop_one() {
+  local name="$1" pidf="${RUN_DIR}/$1.pid" pid n=0
+  if [ -f "$pidf" ]; then
+    pid="$(cat "$pidf")"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM -- "-${pid}" 2>/dev/null
+      while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
+      kill -KILL -- "-${pid}" 2>/dev/null
+    fi
+    rm -f "$pidf"
+  fi
+  set_state "$name" stopped
+}
+
+port_busy() { ss -Hltnu 2>/dev/null | awk '{print $5}' | grep -Eq "[:.]$1\$"; }
+
+check_ready() {
+  [ -n "$CD_PUBLIC_HOST" ] || { log_msg "未设置公网地址，信令和中继不启动（配置页仍可用）"; return 1; }
+  [ -s "${CERT_DIR}/api.crossdesk.cn.key" ] && [ -e "${CERT_DIR}/api.crossdesk.cn_bundle.crt" ] \
+    || { log_msg "证书缺失：${CERT_DIR}，信令和中继不启动"; return 1; }
+  local p
+  for p in "$CD_SIGNAL_PORT" "$CD_TURN_PORT"; do
+    if port_busy "$p"; then
+      log_msg "端口 ${p} 已被占用，信令和中继不启动"
+      echo "端口 ${p} 已被占用" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# 公网地址是 IPv4 就直接用，否则解析域名；失败输出空
+resolve_public_ip() {
+  if [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$1"; return 0; fi
+  "${GETENT_CMD:-getent}" ahostsv4 "$1" 2>/dev/null | awk 'NR==1{print $1}'
+  return 0
+}
+
+do_start() {
+  mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_DIR/db" "$CERT_DIR"
+  rm -f "${RUN_DIR}/stopping"
+  load_settings
+  local proxy_env=(GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-server
+    SETTINGS_FILE="$SETTINGS" CONFIG_HTML_DIR="${SHARE}/server-config" WEB_DIR="${SHARE}/web-client"
+    CERT_DIR="$CERT_DIR" LOG_FILE="$LOG_FILE" CTL_CMD="$CTL_CMD" RUN_DIR="$RUN_DIR")
+  [ -n "$FNOS_CERT_DIRS" ] && proxy_env+=(FNOS_CERT_DIRS="$FNOS_CERT_DIRS")
+  start_one proxy env "${proxy_env[@]}" "${BIN}/crossdesk-fnos-proxy"
+
+  # 配置未就绪时只起代理，让用户去配置页填写
+  if ! check_ready; then
+    set_state crossdesk_server skipped; set_state turnserver skipped
+    return 0
+  fi
+  start_one crossdesk_server env CROSSDESK_LOG_DIR="$LOG_DIR" CROSSDESK_CERTS_DIR="$CERT_DIR" \
+    CROSSDESK_DB_PATH="${DATA_DIR}/db/crossdesk-server.db" CROSSDESK_ADMIN_WEB_DIR="${SHARE}/admin-web" \
+    EXTERNAL_IP="$CD_PUBLIC_HOST" COTURN_PUBLIC_HOST="$CD_PUBLIC_HOST" COTURN_PORT="$CD_TURN_PORT" \
+    COTURN_AUTH_SECRET="$COTURN_AUTH_SECRET" ADMIN_USERNAME="$CD_ADMIN_USER" ADMIN_PASSWORD="$CD_ADMIN_PASS" \
+    CROSSDESK_GEOIP_LOOKUP=0 "${BIN}/crossdesk_server" "$CD_SIGNAL_PORT"
+
+  local pub_ip ext
+  pub_ip="$(resolve_public_ip "$CD_PUBLIC_HOST")"
+  if [ -z "$pub_ip" ]; then
+    log_msg "无法把 ${CD_PUBLIC_HOST} 解析成 IPv4，不启动 turnserver（--external-ip 需要 IP）"
+    set_state turnserver skipped
+    return 0
+  fi
+  ext="$pub_ip"
+  local turn_args=(-n --listening-port="$CD_TURN_PORT")
+  if [ -n "$CD_INTERNAL_IP" ]; then
+    ext="${pub_ip}/${CD_INTERNAL_IP}"
+    turn_args+=(--listening-ip="$CD_INTERNAL_IP" --relay-ip="$CD_INTERNAL_IP")
+  fi
+  turn_args+=(--external-ip="$ext" --min-port="$CD_MIN_PORT" --max-port="$CD_MAX_PORT"
+    --fingerprint --use-auth-secret --dtls --static-auth-secret="$COTURN_AUTH_SECRET" --realm=crossdesk
+    --stateless-nonce-secret="$COTURN_STATELESS_NONCE_SECRET"
+    --cert="${CERT_DIR}/api.crossdesk.cn_bundle.crt" --pkey="${CERT_DIR}/api.crossdesk.cn.key"
+    --log-file=stdout --log-min-level=warning --new-log-timestamp --cli=false --no-multicast-peers)
+  start_one turnserver "${BIN}/turnserver" "${turn_args[@]}"
+}
+
+do_stop() {
+  mkdir -p "$RUN_DIR"; touch "${RUN_DIR}/stopping"
+  stop_one turnserver; stop_one crossdesk_server; stop_one proxy
+  rm -f "$APP_SOCK"
+}
+
+# 取某个服务的有效状态：监管进程已不在且没有 failed 记录，就算 stopped
+svc_state() {
+  local s
+  s="$(cat "${RUN_DIR}/$1.state" 2>/dev/null || echo stopped)"
+  case "$s" in
+    failed:*|skipped) echo "$s" ;;
+    running) pid_alive "${RUN_DIR}/$1.pid" && echo running || echo stopped ;;
+    *) echo stopped ;;
+  esac
+}
+
+# 返回 0：代理在跑，且没有 failed:*，其余服务要么在跑要么因配置未就绪被跳过
+do_status() {
+  local n s
+  [ "$(svc_state proxy)" = running ] || return 1
+  for n in crossdesk_server turnserver; do
+    s="$(svc_state "$n")"
+    case "$s" in running|skipped) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
+with_lock() {
+  mkdir -p "$RUN_DIR"
+  exec 9> "${RUN_DIR}/cmd.lock"
+  flock -w 60 9 || { log_msg "另一个操作正在进行"; echo "另一个操作正在进行" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  start)   with_lock; do_start ;;
+  stop)    with_lock; do_stop ;;
+  restart) with_lock; do_stop; do_start ;;
+  status)  do_status; exit $? ;;
+  *) echo "用法：$0 start|stop|restart|status"; exit 1 ;;
+esac
+exit 0

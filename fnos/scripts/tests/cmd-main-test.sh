@@ -1,0 +1,132 @@
+#!/bin/bash
+# shellcheck disable=SC2016  # 单引号里的 $ 是要写进假程序的字面内容
+# cmd/main 的离线测试：假进程代替真程序。
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PKG="$(cd "$HERE/../../crossdesk-server" && pwd)"
+T="$(mktemp -d)"
+cleanup() {
+  bash "$PKG/cmd/main" stop >/dev/null 2>&1
+  if [ -f "$T/pids" ]; then
+    while read -r _ p; do kill -KILL "$p" 2>/dev/null; done < "$T/pids"
+  fi
+  rm -rf "$T"
+}
+trap cleanup EXIT
+export TRIM_APPDEST="$T/app" TRIM_PKGVAR="$T/var" TRIM_TEMP_LOGFILE="$T/err.txt"
+MAIN="$PKG/cmd/main"
+FA="$(uname -m)"
+V="$TRIM_PKGVAR"
+mkdir -p "$TRIM_APPDEST/bin/$FA" "$TRIM_APPDEST/share" "$V/certs"
+# 假程序：记下自己的名字和 pid（exec 后 pid 不变），忽略所有参数
+for b in crossdesk_server crossdesk-fnos-proxy turnserver; do
+  {
+    echo '#!/bin/sh'
+    [ "$b" = turnserver ] && echo '[ "${FAKE_CRASH:-0}" = 1 ] && exit 3'
+    echo "echo \"$b \$\$\" >> \"$T/pids\""
+    echo 'exec sleep 1000'
+  } > "$TRIM_APPDEST/bin/$FA/$b"
+done
+chmod +x "$TRIM_APPDEST/bin/$FA"/*
+touch "$V/certs/api.crossdesk.cn.key" "$V/certs/api.crossdesk.cn_bundle.crt"
+echo x > "$V/certs/api.crossdesk.cn.key"
+write_settings() {  # write_settings <公网地址>
+  printf 'CD_PUBLIC_HOST=%s\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=13478\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' "$1" > "$V/settings.env"
+}
+write_settings 127.0.0.1
+# 假 getent：沙箱 DNS 可能对任何域名都返回地址，这里让 .invalid 一律解析失败
+printf '#!/bin/sh\ncase "$2" in *.invalid) exit 2 ;; esac\necho "192.0.2.7 STREAM $2"\n' > "$T/getent"
+chmod +x "$T/getent"
+export GETENT_CMD="$T/getent"
+
+fail() { echo "FAIL: $1"; cat "$V/logs/app.log" 2>/dev/null; exit 1; }
+state() { cat "$V/run/$1.state" 2>/dev/null; }
+alive_fakes() {  # 假程序 pid 里还活着的个数
+  local n=0 p
+  [ -f "$T/pids" ] || { echo 0; return; }
+  while read -r _ p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done < "$T/pids"
+  echo "$n"
+}
+alive_supervisors() {  # run/*.pid 里还活着的个数
+  local n=0 f
+  for f in "$V"/run/*.pid; do
+    [ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null && n=$((n + 1))
+  done
+  echo "$n"
+}
+wait_state() {  # wait_state <名字> <前缀> <最多秒数>
+  local i
+  for ((i = 0; i < $3; i++)); do
+    case "$(state "$1")" in "$2"*) return 0 ;; esac
+    sleep 1
+  done
+  return 1
+}
+no_leftover() {  # stop 后所有假进程必须不存在
+  local i
+  for i in 1 2 3 4 5; do [ "$(alive_fakes)" = 0 ] && return 0; sleep 1; done
+  return 1
+}
+
+echo "== 1. 全部配置就绪：三个进程都起来"
+bash "$MAIN" start || fail "start 返回非 0"
+sleep 1
+bash "$MAIN" status || fail "全部运行时 status 应返回 0"
+[ "$(state proxy)" = running ] || fail "proxy.state 应为 running"
+[ "$(state crossdesk_server)" = running ] || fail "crossdesk_server.state 应为 running"
+[ "$(state turnserver)" = running ] || fail "turnserver.state 应为 running"
+[ "$(alive_fakes)" = 3 ] || fail "应有 3 个假进程在跑，实际 $(alive_fakes)"
+bash "$MAIN" stop || fail "stop 返回非 0"
+no_leftover || fail "stop 后还有残留进程"
+bash "$MAIN" status && fail "停止后 status 应返回非 0"
+
+echo "== 2. 未设置 CD_PUBLIC_HOST：只起 proxy，status 返回 0"
+write_settings ""
+: > "$T/pids"
+bash "$MAIN" start || fail "start 返回非 0"
+sleep 1
+[ "$(state proxy)" = running ] || fail "未配置时 proxy 应在运行"
+[ "$(grep -c . "$T/pids")" = 1 ] || fail "未配置时只应启动 1 个进程"
+grep -q '^crossdesk-fnos-proxy ' "$T/pids" || fail "启动的应是 proxy"
+bash "$MAIN" status || fail "未配置时 status 应返回 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（2）"
+
+echo "== 3. 证书缺失：只起 proxy"
+write_settings 127.0.0.1
+rm -f "$V/certs/api.crossdesk.cn_bundle.crt"
+: > "$T/pids"
+bash "$MAIN" start; sleep 1
+[ "$(grep -c . "$T/pids")" = 1 ] || fail "证书缺失时只应启动 1 个进程"
+bash "$MAIN" status || fail "证书缺失时 status 应返回 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（3）"
+touch "$V/certs/api.crossdesk.cn_bundle.crt"
+
+echo "== 4. 公网地址解析不到：跳过 turnserver，其余正常"
+write_settings nonexistent-host.invalid
+: > "$T/pids"
+bash "$MAIN" start; sleep 1
+grep -q '^turnserver ' "$T/pids" && fail "解析失败时不应启动 turnserver"
+grep -q '^crossdesk_server ' "$T/pids" || fail "crossdesk_server 应启动"
+bash "$MAIN" status || fail "跳过 turnserver 时 status 应返回 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（4）"
+write_settings 127.0.0.1
+
+echo "== 5. turnserver 连续崩溃：failed:3，status 非 0"
+FAKE_CRASH=1 bash "$MAIN" start
+wait_state turnserver failed:3 20 || fail "连续崩溃后应记录 failed:3，实际 $(state turnserver)"
+bash "$MAIN" status && fail "有进程失败时 status 应返回非 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（5）"
+
+echo "== 6. 两个并发 restart：每个服务只有一个监管进程"
+bash "$MAIN" start; sleep 1
+bash "$MAIN" restart & r1=$!
+bash "$MAIN" restart & r2=$!
+wait "$r1" || fail "第一个 restart 返回非 0"
+wait "$r2" || fail "第二个 restart 返回非 0"
+sleep 1
+[ "$(alive_supervisors)" = 3 ] || fail "应有 3 个监管进程，实际 $(alive_supervisors)"
+[ "$(alive_fakes)" = 3 ] || fail "应有 3 个服务进程，实际 $(alive_fakes)"
+bash "$MAIN" status || fail "并发 restart 后 status 应返回 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（6）"
+[ "$(alive_supervisors)" = 0 ] || fail "stop 后还有监管进程"
+echo PASS

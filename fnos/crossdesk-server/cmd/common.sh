@@ -1,0 +1,45 @@
+#!/bin/bash
+# shellcheck disable=SC2034  # 变量由 source 本文件的脚本使用
+# crossdesk-server fpk 公共变量和函数（main 和各回调都 source 它）
+set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+case "$(uname -m)" in
+  x86_64)  FA=x86_64 ;;
+  aarch64) FA=aarch64 ;;
+  *) echo "不支持的架构：$(uname -m)" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"; exit 1 ;;
+esac
+
+CMD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CTL_CMD="${CMD_DIR}/main"
+APP="${TRIM_APPDEST}"
+BIN="${APP}/bin/${FA}"
+SHARE="${APP}/share"
+VAR="${TRIM_PKGVAR}"
+SETTINGS="${VAR}/settings.env"
+CERT_DIR="${VAR}/certs"
+DATA_DIR="${VAR}/data"
+LOG_DIR="${VAR}/logs"
+RUN_DIR="${VAR}/run"
+LOG_FILE="${LOG_DIR}/app.log"
+APP_SOCK="${APP}/app.sock"
+# 飞牛证书目录：任务 13 在 NAS 上核实后填写
+FNOS_CERT_DIRS="${FNOS_CERT_DIRS:-}"
+
+log_msg() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null; }
+
+load_settings() {
+  CD_PUBLIC_HOST=""; CD_INTERNAL_IP=""; CD_SIGNAL_PORT=9099; CD_TURN_PORT=3478
+  CD_MIN_PORT=50000; CD_MAX_PORT=60000; CD_CERT_SOURCE=selfsigned; CD_FNOS_CERT=""
+  CD_ADMIN_USER=""; CD_ADMIN_PASS=""; COTURN_AUTH_SECRET=""; COTURN_STATELESS_NONCE_SECRET=""
+  # shellcheck disable=SC1090
+  [ -f "$SETTINGS" ] && . "$SETTINGS"
+  return 0
+}
+
+# 取本机出口 IPv4；没有 ip 命令或取不到就输出空
+default_internal_ip() {
+  command -v ip >/dev/null 2>&1 || return 0
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
+  return 0
+}

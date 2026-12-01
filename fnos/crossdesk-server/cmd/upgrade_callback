@@ -1,0 +1,3 @@
+#!/bin/bash
+# 升级：与安装相同（已有的 settings.env 不会被覆盖，目录权限会被修正）
+exec "$(dirname "${BASH_SOURCE[0]}")/install_callback"
