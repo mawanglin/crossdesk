@@ -1,6 +1,6 @@
 #!/bin/bash
 # start | stop | restart | status
-# 三个进程各由一个监管循环（supervise）运行：异常退出最多重启 3 次（间隔 1、2、4 秒），
+# 各进程（proxy、crossdesk_server、turnserver，用飞牛证书时还有 certwatch）各由一个监管循环（supervise）运行：异常退出最多重启 3 次（间隔 1、2、4 秒），
 # 之后在 run/<名字>.state 里记下 failed:<退出码>。监管循环用 setsid 起在独立进程组里，
 # pid 文件记的是监管进程 pid（同时是进程组 id），stop 时整组结束。
 # start/stop/restart 用 flock 串行化，避免连点“保存/重启”时多个 cmd/main 交错。
@@ -104,6 +104,9 @@ do_start() {
     EXTERNAL_IP="$CD_PUBLIC_HOST" COTURN_PUBLIC_HOST="$CD_PUBLIC_HOST" COTURN_PORT="$CD_TURN_PORT" \
     COTURN_AUTH_SECRET="$COTURN_AUTH_SECRET" ADMIN_USERNAME="$CD_ADMIN_USER" ADMIN_PASSWORD="$CD_ADMIN_PASS" \
     CROSSDESK_GEOIP_LOOKUP=0 "${BIN}/crossdesk_server" "$CD_SIGNAL_PORT"
+  if [ "$CD_CERT_SOURCE" = fnos ] && [ -f "${CERT_DIR}/.fnos-from" ]; then
+    start_one certwatch "${CMD_DIR}/certwatch"
+  fi
 
   local pub_ip ext
   pub_ip="$(resolve_public_ip "$CD_PUBLIC_HOST")"
@@ -129,7 +132,7 @@ do_start() {
 
 do_stop() {
   mkdir -p "$RUN_DIR"; touch "${RUN_DIR}/stopping"
-  stop_one turnserver; stop_one crossdesk_server; stop_one proxy
+  stop_one certwatch; stop_one turnserver; stop_one crossdesk_server; stop_one proxy
   rm -f "$APP_SOCK"
 }
 

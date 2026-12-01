@@ -145,4 +145,36 @@ bash "$MAIN" restart; sleep 1
 openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -ext subjectAltName | grep -q 'DNS:nas2.example.com' || fail "公网地址变了应重新签发"
 [ "$root1" = "$(sha256sum < "$V/certs/api.crossdesk.cn_root.crt")" ] || fail "重新签发时应复用根证书"
 bash "$MAIN" stop; no_leftover || fail "残留进程（7）"
+
+echo "== 8. 飞牛证书：取最新时间戳目录的 fullchain+私钥，起 certwatch，续期后自动重启"
+F="$T/ssls"
+mkcert() {  # mkcert <时间戳目录> <CN>
+  mkdir -p "$1"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$2" -keyout "$1/private.key" -out "$1/fullchain.crt" 2>/dev/null
+}
+mkcert "$F/nas.example.com/100" old.example.com
+mkcert "$F/nas.example.com/200" new.example.com
+export FNOS_CERT_DIRS="$F" CERTWATCH_INTERVAL=1
+printf 'CD_PUBLIC_HOST=nas.example.com\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=13478\nCD_CERT_SOURCE=fnos\nCD_FNOS_CERT=nas.example.com\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' > "$V/settings.env"
+bash "$MAIN" start; sleep 1
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject | grep -q new.example.com || fail "应使用最新时间戳目录的证书"
+[ ! -f "$V/certs/.selfsigned-for" ] || fail "用飞牛证书后应清掉自签记录"
+[ "$(state certwatch)" = running ] || fail "certwatch 应运行"
+mkcert "$F/nas.example.com/300" renewed.example.com
+for i in $(seq 1 15); do
+  openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject 2>/dev/null | grep -q renewed.example.com && break
+  sleep 1
+done
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject | grep -q renewed.example.com || fail "续期后应自动换成新证书"
+sleep 2
+[ "$(state crossdesk_server)" = running ] || fail "续期重启后 crossdesk_server 应运行"
+bash "$MAIN" stop; no_leftover || fail "残留进程（8）"
+[ "$(alive_supervisors)" = 0 ] || fail "stop 后还有监管进程（8）"
+
+echo "== 9. 飞牛证书不存在：回退到自签"
+sed -i 's/^CD_FNOS_CERT=.*/CD_FNOS_CERT=missing.example.com/' "$V/settings.env"
+bash "$MAIN" start; sleep 1
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -ext subjectAltName | grep -q 'DNS:nas.example.com' || fail "应回退为自签证书"
+[ "$(state certwatch)" != running ] || fail "未用飞牛证书时不应起 certwatch"
+bash "$MAIN" stop; no_leftover || fail "残留进程（9）"
 echo PASS

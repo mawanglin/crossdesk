@@ -1,0 +1,15 @@
+#!/bin/bash
+# 证书来源为飞牛证书时由 cmd/main 启动：定时检查飞牛证书是否续期/更换，有变化就重启服务
+# （重启时 prepare_certs 会重新复制）。重启用 setsid 起在独立会话里，因为 restart 会结束本进程。
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+while :; do
+  sleep "${CERTWATCH_INTERVAL:-3600}"
+  load_settings
+  [ "$CD_CERT_SOURCE" = fnos ] || continue
+  if fnos_cert_changed; then
+    log_msg "飞牛证书有更新，重启服务以加载新证书"
+    setsid "$CTL_CMD" restart < /dev/null >> "$LOG_FILE" 2>&1 &
+    wait
+  fi
+done

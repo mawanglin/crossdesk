@@ -23,4 +23,13 @@
     git -C fnos/upstream/crossdesk-web-client fetch && git -C fnos/upstream/crossdesk-web-client checkout origin/main
     bash fnos/scripts/build.sh server     # 补丁打不上会直接报错
 
+## 证书
+
+配置页“证书来源”二选一：
+
+- **自签证书**（默认）：启动时自动签发，SAN 含公网地址和对内 IP；根证书长期复用，客户端只需信任一次（配置页可下载根证书）。
+- **飞牛证书**：从 `/usr/trim/var/trim_connect/ssls/<证书名>/<时间戳>/` 取最新一次签发的证书（优先 `fullchain.crt`）和私钥。
+  这些文件属主是 `root:www-data`、权限 0660，应用进程读不到，所以安装/升级时会给运行用户 `cdsvc` 加**只读 ACL**（含默认 ACL，续期的新文件自动继承），卸载时撤销。
+  运行中每小时检查一次，证书续期或更换后自动重启服务加载新证书。读取失败时回退到自签证书，并记在日志里。
+
 设计：`docs/specs/2026-12-01-fnos-fpk-design.md`；计划：`docs/plans/`。

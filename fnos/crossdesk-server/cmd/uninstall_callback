@@ -1,6 +1,7 @@
 #!/bin/bash
-# 卸载收尾：只清运行期文件（pid、状态、socket）。数据的保留与删除由 uninstall_init 决定。
+# 卸载收尾：只清运行期文件（pid、状态、socket），撤销飞牛证书目录上给运行用户加的 ACL。数据的保留与删除由 uninstall_init 决定。
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 rm -rf "$RUN_DIR" "$APP_SOCK"
+revoke_fnos_cert_acl "${TRIM_USERNAME:-cdsvc}"
 exit 0

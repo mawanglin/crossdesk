@@ -36,7 +36,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("监听 %s 失败：%v", sock, err)
 	}
-	os.Chmod(sock, 0o666) // 飞牛网关可能以其他用户身份连接
+	os.Chmod(sock, 0o660) // 飞牛网关 trim_http_cgi 以 root 连接，不需要对其他用户开放
 	log.Printf("crossdesk-fnos-proxy 监听 %s，前缀 %s", sock, rt.Prefix)
 	log.Fatal(http.Serve(ln, rt))
 }

@@ -24,4 +24,11 @@ EOT
   chmod 600 "$SETTINGS"
   chown "$TRIM_USERNAME:$TRIM_GROUPNAME" "$SETTINGS"
 fi
+# 已有配置里的对内 IP 若是代理/VPN 虚拟网卡的 198.18.0.0/15（旧版本识别错误），换成默认路由网卡的地址
+if grep -Eq '^CD_INTERNAL_IP=198\.1[89]\.' "$SETTINGS"; then
+  ip_now="$(default_internal_ip)"
+  [ -n "$ip_now" ] && sed -i "s/^CD_INTERNAL_IP=.*/CD_INTERNAL_IP=${ip_now}/" "$SETTINGS"
+fi
+# 飞牛证书文件是 root:www-data 0660，应用进程不带附加组，只能用 ACL 给运行用户只读权限
+grant_fnos_cert_acl "$TRIM_USERNAME"
 exit 0
