@@ -1,0 +1,32 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -7,6 +7,7 @@
+ #ifndef _MAIN_H_
+ #define _MAIN_H_
+ 
++#include <cstdlib>
+ #include <cstdint>
+ #include <iostream>
+ #include <stdexcept>
+@@ -37,11 +38,18 @@
+ 
+ }  // namespace
+ 
++static std::string EnvOr(const char* name, const char* fallback) {
++  const char* v = std::getenv(name);
++  return (v != nullptr && v[0] != '\0') ? std::string(v) : std::string(fallback);
++}
++
+ int main(int argc, char* argv[]) {
+   std::string port = "9090";
+-  std::string log_dir = "/var/log/crossdesk";
+-  std::string certs_dir = "/var/lib/crossdesk/certs";
+-  std::string db_path = "/var/lib/crossdesk/db/crossdesk-server.db";
++  // fnOS 打包：路径可用环境变量覆盖，未设置时保持上游默认值。
++  std::string log_dir = EnvOr("CROSSDESK_LOG_DIR", "/var/log/crossdesk");
++  std::string certs_dir = EnvOr("CROSSDESK_CERTS_DIR", "/var/lib/crossdesk/certs");
++  std::string db_path =
++      EnvOr("CROSSDESK_DB_PATH", "/var/lib/crossdesk/db/crossdesk-server.db");
+ 
+   if (argc > 1) {
+     port = argv[1];
