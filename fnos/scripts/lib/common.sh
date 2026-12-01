@@ -33,6 +33,7 @@ gnu_triple(){ case "$1" in amd64) echo x86_64-linux-gnu ;; arm64) echo aarch64-l
 # 在构建环境里以普通用户身份执行命令（bwrap 用户命名空间，映射成 uid 0）。
 # 本机容器没有 CAP_SYS_ADMIN，不能 mount，所以不用 chroot + bind mount。
 # 根文件系统只读；仓库只读绑到 /src，.build 读写绑到 /build，CHROOT_HOME 读写绑到 /root。
+# 用户命名空间里只映射了一个 uid，tar 解包时不能 chown，所以设 TAR_OPTIONS=--no-same-owner（xmake 解依赖包要用）。
 chroot_run() {
   [ -x "${CHROOT_DIR}/bin/bash" ] || die "构建环境不存在：${CHROOT_DIR}，先运行 fnos/scripts/build-env.sh"
   need bwrap "sudo apt-get install -y bubblewrap"
@@ -45,7 +46,7 @@ chroot_run() {
     --ro-bind /etc/resolv.conf /etc/resolv.conf \
     --proc /proc --dev /dev --tmpfs /tmp --share-net --die-with-parent \
     --setenv HOME /root --setenv PATH /root/.local/bin:/usr/local/bin:/usr/bin:/bin \
-    --setenv LANG C.UTF-8 --setenv XMAKE_ROOT y \
+    --setenv LANG C.UTF-8 --setenv XMAKE_ROOT y --setenv TAR_OPTIONS --no-same-owner \
     /bin/bash -c "$*"
 }
 
