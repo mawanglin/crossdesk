@@ -1,0 +1,7 @@
+dist/
+.build/
+crossdesk-server/app/bin/
+crossdesk-server/app/lib/
+crossdesk-server/app/share/
+crossdesk-server/*.fpk
+proxy/crossdesk-fnos-proxy
