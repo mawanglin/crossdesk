@@ -45,7 +45,7 @@ rm -f "${FNOS_DIR}/crossdesk-server.fpk"
 [ -f "${FNOS_DIR}/crossdesk-server.fpk" ] || die "没找到 fnpack 的输出 ${FNOS_DIR}/crossdesk-server.fpk"
 mkdir -p "$DIST_DIR"
 mv "${FNOS_DIR}/crossdesk-server.fpk" "$TARGET"
-log "产物：${TARGET}（$(du -h "$TARGET" | cut -f1)）"
+log "产物：${TARGET}（$(du -h --apparent-size "$TARGET" | cut -f1)）"
 
 # 只保留最新 2 个版本
 # shellcheck disable=SC2012  # 文件名只含版本号，ls -t 按时间排序足够
