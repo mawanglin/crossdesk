@@ -1,0 +1,13 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "switch",
+        "field": "cd_keep_data",
+        "label": "保留设置、证书和设备数据库（关闭则彻底清除，不可恢复）",
+        "initValue": "true"
+      }
+    ]
+  }
+]

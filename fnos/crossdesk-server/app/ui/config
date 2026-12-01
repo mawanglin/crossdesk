@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "crossdesk-server.main": {
+      "title": "CrossDesk 服务器",
+      "icon": "images/cds1_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/crossdesk-server",
+      "gatewaySocket": "app.sock",
+      "url": "/app/crossdesk-server",
+      "allUsers": true,
+      "control": { "accessPerm": "readonly" }
+    }
+  }
+}
