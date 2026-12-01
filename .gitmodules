@@ -1,3 +1,11 @@
 [submodule "deps/submodules/minirtc"]
 	path = deps/submodules/minirtc
 	url = https://github.com/kunkundi/minirtc.git
+[submodule "fnos/upstream/crossdesk-server"]
+	path = fnos/upstream/crossdesk-server
+	url = https://github.com/kunkundi/crossdesk-server.git
+	branch = admin-dashboard
+[submodule "fnos/upstream/crossdesk-web-client"]
+	path = fnos/upstream/crossdesk-web-client
+	url = https://github.com/kunkundi/crossdesk-web-client.git
+	branch = main
