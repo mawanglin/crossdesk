@@ -1,12 +1,14 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestRouter(t *testing.T, adminUpstream string) *Router {
@@ -66,5 +68,56 @@ func TestAdminProxyStripsPrefixAndRewritesRedirect(t *testing.T) {
 func TestPathTraversalBlocked(t *testing.T) {
 	if rr := get(newTestRouter(t, ""), "/app/crossdesk-server/web/../../etc/passwd"); rr.Code == 200 && strings.Contains(rr.Body.String(), "root:") {
 		t.Fatal("目录穿越")
+	}
+}
+
+func TestAdminDisabledWhenNoAdminUser(t *testing.T) {
+	r := newTestRouter(t, "")
+	if rr := get(r, "/app/crossdesk-server/admin/"); rr.Code != 503 || !strings.Contains(rr.Body.String(), "管理后台未启用") {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestAdminUpstreamReadFromCurrentSettings(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("UP:" + r.URL.Path)) }))
+	defer up.Close()
+	r := newTestRouter(t, "")
+	if rr := get(r, "/app/crossdesk-server/admin/"); rr.Code != 503 {
+		t.Fatalf("未启用时应 503：%d", rr.Code)
+	}
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(up.URL, "https://"))
+	cur, _ := ParseSettings(r.API.SettingsFile)
+	if err := WriteSettings(r.API.SettingsFile, cur, map[string]string{"CD_ADMIN_USER": "a", "CD_ADMIN_PASS": "b", "CD_SIGNAL_PORT": port}); err != nil {
+		t.Fatal(err)
+	}
+	if b := get(r, "/app/crossdesk-server/admin/x").Body.String(); b != "UP:/admin/x" {
+		t.Fatalf("运行中改配置后应立即生效：%s", b)
+	}
+}
+
+func TestAdminSettingsParseFailureIs500(t *testing.T) {
+	r := newTestRouter(t, "")
+	r.API.SettingsFile = t.TempDir()
+	if rr := get(r, "/app/crossdesk-server/admin/"); rr.Code != 500 {
+		t.Fatalf("应 500，实际 %d", rr.Code)
+	}
+}
+
+func TestConfigJSParseFailureIs500(t *testing.T) {
+	r := newTestRouter(t, "")
+	r.API.SettingsFile = t.TempDir()
+	if rr := get(r, "/app/crossdesk-server/web/config.js"); rr.Code != 500 {
+		t.Fatalf("应 500，实际 %d", rr.Code)
+	}
+}
+
+func TestAdminProxyUsesSharedTransport(t *testing.T) {
+	r := newTestRouter(t, "https://127.0.0.1:1")
+	r.init()
+	tr, rp := r.transport, r.proxy
+	get(r, "/app/crossdesk-server/admin/")
+	get(r, "/app/crossdesk-server/admin/")
+	if r.transport != tr || r.proxy != rp || tr.IdleConnTimeout != 90*time.Second || tr.MaxIdleConns != 10 || !tr.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("Transport 和 ReverseProxy 应只建一次且参数正确")
 	}
 }

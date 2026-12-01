@@ -1,17 +1,29 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
-type fakeCtl struct{ calls []string }
+type fakeCtl struct {
+	mu    sync.Mutex
+	calls []string
+}
 
-func (f *fakeCtl) Run(action string) error { f.calls = append(f.calls, action); return nil }
+func (f *fakeCtl) Run(action string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, action)
+	return nil
+}
 func (f *fakeCtl) Status() map[string]string {
 	return map[string]string{"crossdesk_server": "running"}
 }
@@ -53,6 +65,9 @@ func TestSettingsPostAsAdminWritesAndRestarts(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(string(b), "CD_SIGNAL_PORT=9100") || len(ctl.calls) != 1 || ctl.calls[0] != "restart" {
 		t.Fatalf("%d %s %v", rr.Code, b, ctl.calls)
 	}
+	if !strings.Contains(rr.Body.String(), "已保存，正在重启") {
+		t.Fatalf("应返回异步提示：%s", rr.Body.String())
+	}
 }
 
 func TestSettingsPostRejectsInvalid(t *testing.T) {
@@ -75,4 +90,85 @@ func TestActionWhitelist(t *testing.T) {
 	if rr.Code != http.StatusBadRequest || len(ctl.calls) != 0 {
 		t.Fatalf("应 400，实际 %d", rr.Code)
 	}
+}
+
+func TestActionOKMessageIsAsync(t *testing.T) {
+	api, ctl, _ := newTestAPI(t)
+	req := httptest.NewRequest("POST", "/config/api/action", strings.NewReader(`{"action":"stop"}`))
+	req.Header.Set("X-Trim-Isadmin", "true")
+	rr := httptest.NewRecorder()
+	api.ServeHTTP(rr, req)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "stop 已提交") || len(ctl.calls) != 1 {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestActionBadJSONIs400(t *testing.T) {
+	api, ctl, _ := newTestAPI(t)
+	req := httptest.NewRequest("POST", "/config/api/action", strings.NewReader(`{not json`))
+	req.Header.Set("X-Trim-Isadmin", "true")
+	rr := httptest.NewRecorder()
+	api.ServeHTTP(rr, req)
+	if rr.Code != 400 || !strings.Contains(rr.Body.String(), "请求格式不对") || len(ctl.calls) != 0 {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestSettingsParseFailureIs500(t *testing.T) {
+	api, ctl, _ := newTestAPI(t)
+	api.SettingsFile = t.TempDir() // 目录：读取会失败
+	req := httptest.NewRequest("POST", "/config/api/settings", strings.NewReader(`{"CD_SIGNAL_PORT":"9100"}`))
+	req.Header.Set("X-Trim-Isadmin", "true")
+	rr := httptest.NewRecorder()
+	api.ServeHTTP(rr, req)
+	if rr.Code != 500 || len(ctl.calls) != 0 {
+		t.Fatalf("应 500，实际 %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestSettingsConcurrentUpdatesKeepAll(t *testing.T) {
+	api, _, settings := newTestAPI(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"CD_FNOS_CERT":"c%d"}`, i)
+			if i%2 == 1 {
+				body = fmt.Sprintf(`{"CD_INTERNAL_IP":"10.0.0.%d"}`, i)
+			}
+			req := httptest.NewRequest("POST", "/config/api/settings", strings.NewReader(body))
+			req.Header.Set("X-Trim-Isadmin", "true")
+			api.ServeHTTP(httptest.NewRecorder(), req)
+		}(i)
+	}
+	wg.Wait()
+	m, _ := ParseSettings(settings)
+	if m["CD_FNOS_CERT"] == "" || m["CD_INTERNAL_IP"] == "" || m["COTURN_AUTH_SECRET"] != "s" {
+		t.Fatalf("并发更新丢失：%v", m)
+	}
+}
+
+func TestShellCtlRunReturnsImmediately(t *testing.T) {
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "mark")
+	script := filepath.Join(dir, "ctl.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\nsleep 2\necho done > "+mark+"\n"), 0o755)
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("无 sh")
+	}
+	start := time.Now()
+	if err := (ShellCtl{CtlCmd: script, RunDir: dir}).Run("restart"); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Run 应在 1 秒内返回，实际 %v", d)
+	}
+	for i := 0; i < 30; i++ {
+		if _, err := os.Stat(mark); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("3 秒内标记文件未出现")
 }

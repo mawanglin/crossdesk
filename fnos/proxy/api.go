@@ -9,21 +9,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 )
 
 // Controller 抽象 cmd/main 的调用，便于测试。
 type Controller interface {
-	Run(action string) error   // start | stop | restart
+	// Run 异步执行 start | stop | restart：提交后立即返回，不等待完成。
+	// restart/stop 会杀掉代理自己所在的进程组，所以绝不能同步等待。
+	Run(action string) error
 	Status() map[string]string // 进程名 → running | stopped | failed:<退出码>
 }
 
 // ShellCtl 调用 cmd/main，读取 run/<名字>.state。
 type ShellCtl struct{ CtlCmd, RunDir string }
 
+// Run 用独立会话（Setsid）启动 cmd/main，使它不在代理的进程组里，
+// 不会被 stop 一起杀掉；输入输出接到 /dev/null，启动后不等待。
 func (s ShellCtl) Run(action string) error {
 	cmd := exec.Command(s.CtlCmd, action)
 	cmd.Env = os.Environ()
-	return cmd.Run()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer null.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, null, null
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() // 回收子进程
+	return nil
 }
 
 func (s ShellCtl) Status() map[string]string {
@@ -45,6 +62,7 @@ type API struct {
 	LogFile      string
 	FnosCertDirs []string // 飞牛证书目录（任务 13 在 NAS 上核实后填写）
 	Ctl          Controller
+	mu           sync.Mutex // 串行化 读-改-写 和控制动作
 }
 
 func isAdmin(r *http.Request) bool { return r.Header.Get("X-Trim-Isadmin") == "true" }
@@ -116,11 +134,14 @@ func (a *API) settings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "请求格式不对"})
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	cur, err := ParseSettings(a.SettingsFile)
-	if err == nil {
-		err = ValidateUpdate(upd, cur)
-	}
 	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := ValidateUpdate(upd, cur); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
@@ -132,7 +153,7 @@ func (a *API) settings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "已保存，但重启失败：" + err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]string{"ok": "已保存并重启"})
+	writeJSON(w, 200, map[string]string{"ok": "已保存，正在重启"})
 }
 
 func (a *API) action(w http.ResponseWriter, r *http.Request) {
@@ -141,18 +162,23 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct{ Action string }
-	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "请求格式不对"})
+		return
+	}
 	switch req.Action {
 	case "start", "stop", "restart":
 	default:
 		writeJSON(w, 400, map[string]string{"error": "不支持的操作"})
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if err := a.Ctl.Run(req.Action); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]string{"ok": req.Action})
+	writeJSON(w, 200, map[string]string{"ok": req.Action + " 已提交"})
 }
 
 // ListFnosCerts 列出飞牛证书目录下的子目录名（每个子目录是一张证书）。目录不存在时返回空。

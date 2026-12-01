@@ -30,10 +30,6 @@ func main() {
 		api.FnosCertDirs = strings.Split(d, ":")
 	}
 	rt := &Router{Prefix: mustEnv("GATEWAY_PREFIX"), API: api, ConfigDir: mustEnv("CONFIG_HTML_DIR"), WebDir: mustEnv("WEB_DIR")}
-	s, _ := ParseSettings(api.SettingsFile)
-	if s["CD_ADMIN_USER"] != "" {
-		rt.AdminUpstream = "https://127.0.0.1:" + s["CD_SIGNAL_PORT"]
-	}
 	os.Remove(sock)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

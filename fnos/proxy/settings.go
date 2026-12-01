@@ -18,7 +18,10 @@ var (
 	reHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
 	reCert = regexp.MustCompile(`^[A-Za-z0-9._*-]{0,253}$`)
 	reUser = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,64}$`)
-	rePass = regexp.MustCompile(`^[!#%&()*+,\-./0-9:;<=>?@A-Z\[\]^_a-z{|}~]{0,128}$`)
+	rePass = regexp.MustCompile(`^[A-Za-z0-9_.,:@%+=/^-]{0,128}$`)
+	// 写入 settings.env 的值会被 bash source，只放行安全字符（* 用于通配证书名）
+	reValue = regexp.MustCompile(`^[A-Za-z0-9_.,:@%+=/^*-]*$`)
+	reKey   = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 )
 
 func DefaultSettings() map[string]string {
@@ -89,7 +92,7 @@ func validateOne(k, v string) error {
 		}
 	case "CD_ADMIN_PASS":
 		if !rePass.MatchString(v) {
-			return fmt.Errorf("密码不能含空格、引号、$ 和反引号，最长 128 位")
+			return fmt.Errorf("密码只能用字母、数字和 _.,:@%%+=/^-，最长 128 位")
 		}
 	default:
 		return fmt.Errorf("不允许修改 %s", k)
@@ -119,6 +122,16 @@ func ValidateUpdate(upd, cur map[string]string) error {
 	if lo >= hi {
 		return fmt.Errorf("媒体端口范围的起点必须小于终点")
 	}
+	sp, _ := strconv.Atoi(merged["CD_SIGNAL_PORT"])
+	tp, _ := strconv.Atoi(merged["CD_TURN_PORT"])
+	if sp == tp {
+		return fmt.Errorf("信令端口和 TURN 端口不能相同")
+	}
+	for _, p := range []int{sp, tp} {
+		if p >= lo && p <= hi {
+			return fmt.Errorf("信令端口和 TURN 端口不能落在媒体端口范围内")
+		}
+	}
 	if (merged["CD_ADMIN_USER"] == "") != (merged["CD_ADMIN_PASS"] == "") {
 		return fmt.Errorf("管理后台的用户名和密码要么都填，要么都不填")
 	}
@@ -142,7 +155,10 @@ func WriteSettings(path string, cur, upd map[string]string) error {
 	var b strings.Builder
 	b.WriteString("# 由 crossdesk-server 配置页维护，请勿手动加引号\n")
 	for _, k := range keys {
-		if strings.ContainsAny(merged[k], "\n\r\"'`$") {
+		if !reKey.MatchString(k) {
+			return fmt.Errorf("键名 %q 不合法", k)
+		}
+		if !reValue.MatchString(merged[k]) {
 			return fmt.Errorf("%s 含非法字符", k)
 		}
 		fmt.Fprintf(&b, "%s=%s\n", k, merged[k])
@@ -166,14 +182,11 @@ func WriteSettings(path string, cur, upd map[string]string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// PublicView 返回可以给页面看的配置：去掉密钥，密码只返回是否已设置。
+// PublicView 返回可以给页面看的配置：只返回已知键，密码只返回是否已设置。
 func PublicView(m map[string]string) map[string]string {
 	out := map[string]string{}
-	for k, v := range m {
-		if secretKeys[k] {
-			continue
-		}
-		out[k] = v
+	for k := range DefaultSettings() {
+		out[k] = m[k]
 	}
 	out["CD_ADMIN_PASS_SET"] = strconv.FormatBool(m["CD_ADMIN_PASS"] != "")
 	out["CD_ADMIN_PASS"] = ""

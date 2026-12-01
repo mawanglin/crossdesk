@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 type Router struct {
@@ -13,8 +17,58 @@ type Router struct {
 	API           *API
 	ConfigDir     string
 	WebDir        string
-	AdminUpstream string // 例如 https://127.0.0.1:9099；为空时管理后台返回 503
+	AdminUpstream string // 仅供测试注入的覆盖值（非空时优先）；正常运行时每次请求读 settings 计算
+
+	once      sync.Once
+	transport *http.Transport
+	proxy     *httputil.ReverseProxy
 }
+
+// upstream 返回管理后台上游地址；空串表示未启用。每次请求读取当前 settings。
+func (rt *Router) upstream() (string, error) {
+	if rt.AdminUpstream != "" {
+		return rt.AdminUpstream, nil
+	}
+	s, err := ParseSettings(rt.API.SettingsFile)
+	if err != nil {
+		return "", err
+	}
+	if s["CD_ADMIN_USER"] == "" {
+		return "", nil
+	}
+	return "https://127.0.0.1:" + s["CD_SIGNAL_PORT"], nil
+}
+
+// init 创建共享的 Transport 和 ReverseProxy（只建一次）。
+func (rt *Router) init() {
+	rt.once.Do(func() {
+		rt.transport = &http.Transport{
+			// 回环连接，上游证书主机名是公网域名
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			IdleConnTimeout: 90 * time.Second,
+			MaxIdleConns:    10,
+		}
+		rp := &httputil.ReverseProxy{Transport: rt.transport}
+		rp.Director = func(req *http.Request) {
+			t := req.Context().Value(upstreamKey{}).(*url.URL)
+			req.URL.Scheme = t.Scheme
+			req.URL.Host = t.Host
+			req.URL.Path = req.Context().Value(pathKey{}).(string)
+			req.URL.RawPath = ""
+			req.Host = t.Host
+		}
+		rp.ModifyResponse = func(resp *http.Response) error {
+			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
+				resp.Header.Set("Location", rt.Prefix+loc)
+			}
+			return nil
+		}
+		rt.proxy = rp
+	})
+}
+
+type upstreamKey struct{}
+type pathKey struct{}
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(r.URL.Path, rt.Prefix)
@@ -29,7 +83,12 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.URL.Path = p
 		rt.API.ServeHTTP(w, c)
 	case p == "/web/config.js":
-		s, _ := ParseSettings(rt.API.SettingsFile)
+		s, err := ParseSettings(rt.API.SettingsFile)
+		if err != nil {
+			log.Printf("读取配置失败：%v", err)
+			http.Error(w, "读取配置失败", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(WebConfigJS(s)))
@@ -45,26 +104,26 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) admin(w http.ResponseWriter, r *http.Request, p string) {
-	if rt.AdminUpstream == "" {
+	up, err := rt.upstream()
+	if err != nil {
+		log.Printf("读取配置失败：%v", err)
+		http.Error(w, "读取配置失败", http.StatusInternalServerError)
+		return
+	}
+	if up == "" {
 		http.Error(w, "管理后台未启用", http.StatusServiceUnavailable)
 		return
 	}
-	target, _ := url.Parse(rt.AdminUpstream)
-	rp := httputil.NewSingleHostReverseProxy(target)
-	// 回环连接，上游证书的主机名是公网域名，不做校验
-	rp.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
-	orig := rp.Director
-	rp.Director = func(req *http.Request) {
-		orig(req)
-		req.URL.Path = p
-		req.URL.RawPath = ""
-		req.Host = target.Host
+	target, err := url.Parse(up)
+	if err != nil {
+		log.Printf("上游地址不合法：%v", err)
+		http.Error(w, "上游地址不合法", http.StatusInternalServerError)
+		return
 	}
-	rp.ModifyResponse = func(resp *http.Response) error {
-		if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
-			resp.Header.Set("Location", rt.Prefix+loc)
-		}
-		return nil
-	}
-	rp.ServeHTTP(w, r)
+	rt.init()
+	// 管理后台前端的绝对路径（/admin/assets、/api/admin）在打包时改成了相对路径（见 scripts/assemble-server.sh），
+	// 这里不改写响应体；Set-Cookie 的 Path=/ 在网关前缀下仍然有效。
+	ctx := context.WithValue(r.Context(), upstreamKey{}, target)
+	ctx = context.WithValue(ctx, pathKey{}, p)
+	rt.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
