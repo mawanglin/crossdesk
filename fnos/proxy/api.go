@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,10 +23,12 @@ type Controller interface {
 }
 
 // ShellCtl 调用 cmd/main，读取 run/<名字>.state。
-type ShellCtl struct{ CtlCmd, RunDir string }
+// LogFile 非空时，cmd/main 的 stdout/stderr 追加写入该文件（应用日志）。
+type ShellCtl struct{ CtlCmd, RunDir, LogFile string }
 
 // Run 用独立会话（Setsid）启动 cmd/main，使它不在代理的进程组里，
-// 不会被 stop 一起杀掉；输入输出接到 /dev/null，启动后不等待。
+// 不会被 stop 一起杀掉；stdin 接到 /dev/null，stdout/stderr 追加到 LogFile
+// （LogFile 为空或打开失败时接到 /dev/null），启动后不等待。
 func (s ShellCtl) Run(action string) error {
 	cmd := exec.Command(s.CtlCmd, action)
 	cmd.Env = os.Environ()
@@ -35,11 +38,25 @@ func (s ShellCtl) Run(action string) error {
 		return err
 	}
 	defer null.Close()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, null, null
+	out := null
+	if s.LogFile != "" {
+		f, err := os.OpenFile(s.LogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+		if err != nil {
+			log.Printf("打开 cmd/main 日志 %s 失败，输出丢弃：%v", s.LogFile, err)
+		} else {
+			defer f.Close() // 子进程已继承句柄，父进程关闭自己的副本
+			out = f
+		}
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, out, out
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go cmd.Wait() // 回收子进程
+	go func() { // 回收子进程，记录失败的退出码
+		if err := cmd.Wait(); err != nil {
+			log.Printf("cmd/main %s 失败：%v", action, err)
+		}
+	}()
 	return nil
 }
 

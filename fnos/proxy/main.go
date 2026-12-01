@@ -20,11 +20,12 @@ func mustEnv(k string) string {
 
 func main() {
 	sock := mustEnv("GATEWAY_SOCKET")
+	logFile := mustEnv("LOG_FILE")
 	api := &API{
 		SettingsFile: mustEnv("SETTINGS_FILE"),
 		CertDir:      mustEnv("CERT_DIR"),
-		LogFile:      mustEnv("LOG_FILE"),
-		Ctl:          ShellCtl{CtlCmd: mustEnv("CTL_CMD"), RunDir: mustEnv("RUN_DIR")},
+		LogFile:      logFile,
+		Ctl:          ShellCtl{CtlCmd: mustEnv("CTL_CMD"), RunDir: mustEnv("RUN_DIR"), LogFile: logFile},
 	}
 	if d := os.Getenv("FNOS_CERT_DIRS"); d != "" {
 		api.FnosCertDirs = strings.Split(d, ":")

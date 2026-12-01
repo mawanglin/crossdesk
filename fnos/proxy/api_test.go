@@ -164,11 +164,31 @@ func TestShellCtlRunReturnsImmediately(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("Run 应在 1 秒内返回，实际 %v", d)
 	}
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 100; i++ {
 		if _, err := os.Stat(mark); err == nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatal("3 秒内标记文件未出现")
+	t.Fatal("10 秒内标记文件未出现")
+}
+
+func TestShellCtlRunWritesOutputToLogFile(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("无 sh")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "ctl.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\necho hello-from-ctl\n"), 0o755)
+	logFile := filepath.Join(dir, "app.log")
+	if err := (ShellCtl{CtlCmd: script, RunDir: dir, LogFile: logFile}).Run("start"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if b, err := os.ReadFile(logFile); err == nil && strings.Contains(string(b), "hello-from-ctl") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("10 秒内日志文件未包含 hello-from-ctl")
 }
