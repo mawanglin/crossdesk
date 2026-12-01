@@ -27,7 +27,7 @@ chroot_run "cd /build/$(basename "$SRC") && xmake f ${XF} && xmake build -y cros
 
 BIN="$(find "$SRC/build" -type f -name crossdesk_server -path '*release*' | head -1)"
 [ -n "$BIN" ] || die "没找到编译产物"
-rm -rf "$OUT"
+rm -f "$OUT/bin/crossdesk_server"   # out/<arch> 与 turnserver、proxy 共用，只删自己的产物
 mkdir -p "$OUT/bin" "$OUT/lib"
 install -m 0755 "$BIN" "$OUT/bin/crossdesk_server"
 bundle_libs "$OUT/bin/crossdesk_server" "$OUT/lib" "$ARCH"
