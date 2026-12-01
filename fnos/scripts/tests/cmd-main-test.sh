@@ -34,6 +34,9 @@ write_settings() {  # write_settings <公网地址>
   printf 'CD_PUBLIC_HOST=%s\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=13478\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' "$1" > "$V/settings.env"
 }
 write_settings 127.0.0.1
+echo "127.0.0.1 127.0.0.1" > "$V/certs/.selfsigned-for"   # 视为已为当前配置签发过，避免每次 start 重签
+# 假签发：用例 3 用它模拟签发失败
+printf '#!/bin/sh\nexit 1\n' > "$T/gen-fail"; chmod +x "$T/gen-fail"
 # 假 getent：沙箱 DNS 可能对任何域名都返回地址，这里让 .invalid 一律解析失败
 printf '#!/bin/sh\ncase "$2" in *.invalid) exit 2 ;; esac\necho "192.0.2.7 STREAM $2"\n' > "$T/getent"
 chmod +x "$T/getent"
@@ -91,11 +94,11 @@ grep -q '^crossdesk-fnos-proxy ' "$T/pids" || fail "启动的应是 proxy"
 bash "$MAIN" status || fail "未配置时 status 应返回 0"
 bash "$MAIN" stop; no_leftover || fail "残留进程（2）"
 
-echo "== 3. 证书缺失：只起 proxy"
+echo "== 3. 证书缺失且签发失败：只起 proxy"
 write_settings 127.0.0.1
 rm -f "$V/certs/api.crossdesk.cn_bundle.crt"
 : > "$T/pids"
-bash "$MAIN" start; sleep 1
+GEN_CERT_CMD="$T/gen-fail" bash "$MAIN" start; sleep 1
 [ "$(grep -c . "$T/pids")" = 1 ] || fail "证书缺失时只应启动 1 个进程"
 bash "$MAIN" status || fail "证书缺失时 status 应返回 0"
 bash "$MAIN" stop; no_leftover || fail "残留进程（3）"
@@ -129,4 +132,17 @@ sleep 1
 bash "$MAIN" status || fail "并发 restart 后 status 应返回 0"
 bash "$MAIN" stop; no_leftover || fail "残留进程（6）"
 [ "$(alive_supervisors)" = 0 ] || fail "stop 后还有监管进程"
+echo "== 7. 没有证书：start 时自动签发自签证书（含公网地址和对内 IP）"
+rm -f "$V/certs/"api.crossdesk.cn* "$V/certs/.selfsigned-for"
+write_settings nas.example.com
+bash "$MAIN" start; sleep 1
+[ -s "$V/certs/api.crossdesk.cn_bundle.crt" ] || fail "应自动签发证书"
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -ext subjectAltName | grep -q 'DNS:nas.example.com, IP Address:127.0.0.1' || fail "证书 SAN 不对"
+[ "$(state crossdesk_server)" = running ] || fail "签发后 crossdesk_server 应运行"
+root1="$(sha256sum < "$V/certs/api.crossdesk.cn_root.crt")"
+write_settings nas2.example.com
+bash "$MAIN" restart; sleep 1
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -ext subjectAltName | grep -q 'DNS:nas2.example.com' || fail "公网地址变了应重新签发"
+[ "$root1" = "$(sha256sum < "$V/certs/api.crossdesk.cn_root.crt")" ] || fail "重新签发时应复用根证书"
+bash "$MAIN" stop; no_leftover || fail "残留进程（7）"
 echo PASS

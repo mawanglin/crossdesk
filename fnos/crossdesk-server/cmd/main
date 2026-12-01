@@ -87,6 +87,7 @@ do_start() {
   mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_DIR/db" "$CERT_DIR"
   rm -f "${RUN_DIR}/stopping"
   load_settings
+  prepare_certs
   local proxy_env=(GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-server
     SETTINGS_FILE="$SETTINGS" CONFIG_HTML_DIR="${SHARE}/server-config" WEB_DIR="${SHARE}/web-client"
     CERT_DIR="$CERT_DIR" LOG_FILE="$LOG_FILE" CTL_CMD="$CTL_CMD" RUN_DIR="$RUN_DIR")

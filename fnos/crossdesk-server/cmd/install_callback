@@ -1,5 +1,5 @@
 #!/bin/bash
-# 首次安装：建目录、生成密钥和默认配置。自签证书由配置页/代理在需要时生成。
+# 首次安装：建目录、生成密钥和默认配置。自签证书由 cmd/main 启动时按需签发（gen_cert.sh）。
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 install -d -m 0750 -o "$TRIM_USERNAME" -g "$TRIM_GROUPNAME" "$VAR" "$CERT_DIR" "$DATA_DIR" "$DATA_DIR/db" "$LOG_DIR" "$RUN_DIR"
