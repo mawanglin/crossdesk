@@ -192,3 +192,19 @@ func TestShellCtlRunWritesOutputToLogFile(t *testing.T) {
 	}
 	t.Fatal("10 秒内日志文件未包含 hello-from-ctl")
 }
+
+func TestTailReadsOnlyEndOfLargeFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "big.log")
+	var b strings.Builder
+	for i := 0; i < 50000; i++ {
+		fmt.Fprintf(&b, "line-%06d\n", i)
+	}
+	os.WriteFile(p, []byte(b.String()), 0o644)
+	got := tail(p, 3)
+	if len(got) != 3 || got[2] != "line-049999" || got[0] != "line-049997" {
+		t.Fatal(got)
+	}
+	if got := tail(filepath.Join(t.TempDir(), "none"), 3); got != nil {
+		t.Fatal(got)
+	}
+}

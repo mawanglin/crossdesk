@@ -91,16 +91,28 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// tail 返回文件最后 n 行，只读文件末尾 256 KiB，日志再大也不会整份读进内存。
 func tail(path string, n int) []string {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
+	const window = 256 * 1024
+	skipFirst := false
+	if st, err := f.Stat(); err == nil && st.Size() > window {
+		if _, err := f.Seek(st.Size()-window, io.SeekStart); err == nil {
+			skipFirst = true // 从中间开始读，第一行多半不完整
+		}
+	}
 	var lines []string
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	sc.Buffer(make([]byte, 64*1024), window)
 	for sc.Scan() {
+		if skipFirst {
+			skipFirst = false
+			continue
+		}
 		lines = append(lines, sc.Text())
 		if len(lines) > n {
 			lines = lines[1:]

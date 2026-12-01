@@ -121,3 +121,21 @@ func TestAdminProxyUsesSharedTransport(t *testing.T) {
 		t.Fatal("Transport 和 ReverseProxy 应只建一次且参数正确")
 	}
 }
+
+func TestNoDirectoryListingAndNoTraversal(t *testing.T) {
+	r := newTestRouter(t, "")
+	os.MkdirAll(filepath.Join(r.WebDir, "assets"), 0o755)
+	os.WriteFile(filepath.Join(r.WebDir, "assets", "a.js"), []byte("A"), 0o644)
+	if rr := get(r, "/app/crossdesk-server/web/assets/"); rr.Code != http.StatusNotFound {
+		t.Fatalf("目录无 index.html 时应 404，实际 %d：%s", rr.Code, rr.Body.String())
+	}
+	if b := get(r, "/app/crossdesk-server/web/assets/a.js").Body.String(); b != "A" {
+		t.Fatal(b)
+	}
+	for _, p := range []string{"/app/crossdesk-server/web/../config/index.html", "/app/crossdesk-server/web/%2e%2e/%2e%2e/settings.env",
+		"/app/crossdesk-server/config/..%2f..%2fsettings.env"} {
+		if b := get(r, p).Body.String(); strings.Contains(b, "CD_") {
+			t.Fatalf("%s 泄露了配置：%s", p, b)
+		}
+	}
+}

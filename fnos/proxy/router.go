@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -93,9 +94,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(WebConfigJS(s)))
 	case strings.HasPrefix(p, "/config/"):
-		http.StripPrefix(rt.Prefix+"/config", http.FileServer(http.Dir(rt.ConfigDir))).ServeHTTP(w, r)
+		http.StripPrefix(rt.Prefix+"/config", http.FileServer(noListFS{http.Dir(rt.ConfigDir)})).ServeHTTP(w, r)
 	case strings.HasPrefix(p, "/web/"):
-		http.StripPrefix(rt.Prefix+"/web", http.FileServer(http.Dir(rt.WebDir))).ServeHTTP(w, r)
+		http.StripPrefix(rt.Prefix+"/web", http.FileServer(noListFS{http.Dir(rt.WebDir)})).ServeHTTP(w, r)
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || strings.HasPrefix(p, "/api/admin/"):
 		rt.admin(w, r, p)
 	default:
@@ -126,4 +127,23 @@ func (rt *Router) admin(w http.ResponseWriter, r *http.Request, p string) {
 	ctx := context.WithValue(r.Context(), upstreamKey{}, target)
 	ctx = context.WithValue(ctx, pathKey{}, p)
 	rt.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// noListFS 不列目录：目录里没有 index.html 时当作不存在。
+type noListFS struct{ fs http.FileSystem }
+
+func (n noListFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		idx, err := n.fs.Open(strings.TrimSuffix(name, "/") + "/index.html")
+		if err != nil {
+			f.Close()
+			return nil, os.ErrNotExist
+		}
+		idx.Close()
+	}
+	return f, nil
 }
