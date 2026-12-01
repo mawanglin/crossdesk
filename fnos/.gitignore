@@ -5,3 +5,4 @@ crossdesk-server/app/lib/
 crossdesk-server/app/share/
 crossdesk-server/*.fpk
 proxy/crossdesk-fnos-proxy
+crossdesk-server.fpk

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrossDesk 服务器</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>CrossDesk 服务器</h1>
+    <span id="status-badge" class="badge">读取中…</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>客户端怎么填</h2>
+      <p class="muted">在 CrossDesk 桌面版、手机版的“自托管服务器”里填写下面的地址和端口。</p>
+      <div class="hint">
+        <div><span class="label">服务器地址</span><code id="hint-host">—</code></div>
+        <div><span class="label">信令端口</span><code id="hint-port">—</code></div>
+        <button id="copy" type="button" class="secondary">复制</button>
+      </div>
+      <p id="rootca" class="muted" hidden>
+        当前使用自签证书，客户端和浏览器需要先信任根证书：<a href="api/rootca">下载根证书</a>
+      </p>
+      <div class="links">
+        <a id="web-link" class="button" href="../web/" target="_blank" rel="noopener">Web 远程控制</a>
+        <a id="admin-link" class="button secondary" href="../admin/" target="_blank" rel="noopener">管理后台</a>
+      </div>
+      <p id="admin-off" class="muted" hidden>管理后台未启用：在下面填写管理后台的用户名和密码后保存。</p>
+    </section>
+
+    <section class="card">
+      <h2>设置</h2>
+      <p id="admin-only" class="warn" hidden>需要飞牛管理员才能修改设置。</p>
+      <form id="form">
+        <label>公网地址（域名或 IP）
+          <input id="CD_PUBLIC_HOST" placeholder="例如 nas.example.com" autocomplete="off">
+        </label>
+        <label>对内 IP（NAS 的局域网 IPv4）
+          <input id="CD_INTERNAL_IP" placeholder="例如 192.168.1.10" autocomplete="off">
+        </label>
+        <div class="row">
+          <label>信令端口（TCP）<input id="CD_SIGNAL_PORT" inputmode="numeric"></label>
+          <label>STUN/TURN 端口（TCP+UDP）<input id="CD_TURN_PORT" inputmode="numeric"></label>
+        </div>
+        <div class="row">
+          <label>中继媒体端口起点（UDP）<input id="CD_MIN_PORT" inputmode="numeric"></label>
+          <label>中继媒体端口终点（UDP）<input id="CD_MAX_PORT" inputmode="numeric"></label>
+        </div>
+        <div class="row">
+          <label>证书来源
+            <select id="CD_CERT_SOURCE">
+              <option value="selfsigned">自签证书</option>
+              <option value="fnos">飞牛证书</option>
+            </select>
+          </label>
+          <label>飞牛证书<select id="CD_FNOS_CERT"></select></label>
+        </div>
+        <div class="row">
+          <label>管理后台用户名<input id="CD_ADMIN_USER" autocomplete="off"></label>
+          <label>管理后台密码<input id="CD_ADMIN_PASS" type="password" autocomplete="new-password"></label>
+        </div>
+        <p class="muted">用户名和密码都留空表示不启用管理后台。保存后服务会自动重启，已连接的会话会短暂中断。</p>
+        <button type="submit">保存</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>运行</h2>
+      <div id="status" class="status"></div>
+      <div class="links">
+        <button id="btn-start" type="button" class="secondary">启动</button>
+        <button id="btn-stop" type="button" class="secondary">停止</button>
+        <button id="btn-restart" type="button" class="secondary">重启</button>
+      </div>
+      <details>
+        <summary>最近日志</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
