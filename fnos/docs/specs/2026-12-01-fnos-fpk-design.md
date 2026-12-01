@@ -24,26 +24,27 @@ mawanglin.crossdesk/              fork 仓库；main 只同步上游
 ├── apps/ libs/ deps/ ...         上游代码；必要的小补丁直接提交在 fnos 分支上
 └── fnos/
     ├── upstream/
-    │   ├── crossdesk-server/     子模块 → mawanglin/crossdesk-server（fnos 分支，基于上游 admin-dashboard）
-    │   └── crossdesk-web-client/ 子模块 → mawanglin/crossdesk-web-client（fnos 分支，基于上游 main）
+    │   ├── crossdesk-server/     只读子模块 → kunkundi/crossdesk-server（admin-dashboard 分支，固定提交）
+    │   └── crossdesk-web-client/ 只读子模块 → kunkundi/crossdesk-web-client（main，固定提交）
+    ├── patches/                  对上游的小改动（patch 文件，构建时应用在临时副本上）
     ├── crossdesk-server/         服务端 fpk 目录（manifest、cmd、config、wizard、app、图标）
     ├── crossdesk-desktop/        被控端 fpk 目录
     ├── proxy/                    Go 网关代理（两个 fpk 共用，按启动参数决定功能）
     ├── frontend/                 自写的配置页和状态页
-    ├── docker/                   构建镜像（debian:bookworm，amd64/arm64）
+    ├── scripts/lib/              构建公共函数（chroot 执行、依赖库收集）
     ├── scripts/                  构建脚本
     ├── docs/                     设计文档和计划
     └── README.md
 ```
 
 - `fnos` 分支从 `mcp` 分支（客户端 1.7.8，上游当前最新）切出，同步时跟踪 `upstream/mcp`。上游把新代码合回 `main` 后，改为跟踪 `upstream/main`。
-- 两个子模块仓库同样遵守 fork 规则：`main`/`admin-dashboard` 保持纯净，改动放在 `fnos` 分支。
+- 两个上游仓库**不 fork**（2026-12-01 写计划时调整）：Web 控制端本身支持 `window.CROSSDESK_CONFIG`，不用改代码；服务端只需一个约 20 行的补丁，放在 `fnos/patches/`。子模块的推送地址设为 `DISABLE`。
 - 绝不向上游提交任何东西。`upstream` 远端的推送地址已设为 `DISABLE`。
 - 参考实现：`/workspace/Personal/fnos.fpk.rustdesk.server/rustdesk.server.fpk`，包括 manifest 写法、`cmd/main` 生命周期、网关代理、配置页的权限模型。
 
 ## 3. 构建
 
-- 全部在本机 Docker 里完成，基础镜像 `debian:bookworm`（与 fnOS 一样是 glibc 2.36）。arm64 用 `docker buildx` 加 QEMU 构建，带缓存。
+- 本机没有 Docker 服务，改为在 `~/.cache/crossdesk-fnos/bookworm-amd64` 这个 Debian 12 chroot 里编译（mmdebstrap 生成，glibc 2.36，与 fnOS 一致）。本机没有 binfmt_misc，arm64 用 chroot 里的 `crossbuild-essential-arm64` 交叉编译。
 - 编译产物：
   - `crossdesk`（仓库根目录，xmake）
   - `crossdesk_server`（`fnos/upstream/crossdesk-server`，xmake）
@@ -52,7 +53,7 @@ mawanglin.crossdesk/              fork 仓库；main 只同步上游
   - `crossdesk-gateway-proxy`（Go，静态编译）
 - 服务端 fpk 自带依赖库：程序放 `app/bin/`，依赖的 `.so` 放 `app/lib/`，用 `patchelf --set-rpath '$ORIGIN/../lib'` 指过去。不能有 glibc 以外的系统库依赖。
 - 被控端 rootfs 用 `mmdebstrap --variant=minbase` 生成（bookworm），包含：`xvfb xfce4 xfce4-terminal thunar dbus-x11 fonts-noto-cjk fcitx5 fcitx5-chinese-addons xauth x11-xserver-utils locales`，以及 CrossDesk 的运行时依赖。CrossDesk 本身装到 `/opt/crossdesk`。之后清理 apt 缓存、文档和不用的语言包。
-- 入口脚本 `fnos/scripts/build.sh [server|desktop|all] [amd64|arm64|all]`，产物输出到 `fnos/dist/fnos/<appname>-<version>-<arch>.fpk`。`dist/` 只保留最新 2 个版本，`dist/` 不提交进 git。
+- 入口脚本 `fnos/scripts/build.sh server|desktop`。服务端 fpk 体积小，x86_64 和 arm64 合在一个包里（`platform=all`，与 rustdesk.server.fpk 一致），产物为 `fnos/dist/fnos/crossdesk-server-<version>.fpk`；被控端按架构分包，产物为 `crossdesk-desktop-<version>-<arch>.fpk`。`dist/` 只保留最新 2 个版本，`dist/` 不提交进 git。
 - 构建时自检：每个 ELF 文件跑 `ldd` 不能有 `not found`；在 rootfs 里运行 `crossdesk --version` 必须成功。
 
 ## 4. 版本号
@@ -93,7 +94,7 @@ mawanglin.crossdesk/              fork 仓库；main 只同步上游
 
 ### 5.3 Web 控制端
 
-- 在 fork 的 `fnos` 分支上，把 `web_client.js` 里写死的 `signalingUrl: "wss://api.crossdesk.cn:9099"` 改为优先读 `window.CROSSDESK_CONFIG?.signalingUrl`，`index.html` 先加载 `config.js`。没有配置时保持上游行为。
+- 上游 `web_client.js` 已支持在加载前设置 `window.CROSSDESK_CONFIG` 来覆盖默认配置。打包时只在 `index.html` 里、`control.js` 之前插入 `<script src="config.js"></script>`。没有设置公网地址时，`config.js` 为空，保持上游行为。
 - `config.js` 的内容为 `wss://<公网地址>:<信令端口>`。
 - 浏览器直接连 NAS 的信令端口，所以证书必须被浏览器信任：用飞牛证书时开箱即用；用自签证书时，页面上提示需要先信任根证书。
 
