@@ -12,7 +12,7 @@
     bash fnos/scripts/build-env.sh        # 第一次，或容器重置后
     bash fnos/scripts/build.sh server     # → fnos/dist/fnos/crossdesk-server-<版本>.fpk
 
-本机 /usr 是易失的（容器重置会丢 apt 装的包），Go 和 fnpack 放在 ~/.local；构建在 Debian 12 chroot ~/.cache/crossdesk-fnos/bookworm-amd64 里进行。
+本机 /usr 是易失的（容器重置会丢 apt 装的包），Go 和 fnpack 放在 ~/.local；构建在 Debian 12 环境 /var/tmp/crossdesk-fnos/bookworm-amd64（易失，用 build-env.sh 重建；xmake 和包缓存在持久的 ~/.cache/crossdesk-fnos/home） 里进行。
 
 ## 同步上游
 

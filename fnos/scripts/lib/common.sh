@@ -8,7 +8,11 @@ REPO_DIR="$(cd "${FNOS_DIR}/.." && pwd)"
 BUILD_DIR="${FNOS_DIR}/.build"
 # shellcheck disable=SC2034  # 供后续构建脚本使用
 DIST_DIR="${FNOS_DIR}/dist/fnos"
-CHROOT_DIR="${CROSSDESK_FNOS_CHROOT:-${HOME}/.cache/crossdesk-fnos/bookworm-amd64}"
+# chroot 必须放在 overlay 上：放在 /config（ZFS）上时 dpkg 装包会报 EXDEV（2026-12-01 实测）。
+# /var/tmp 是易失的，容器重置后由 build-env.sh 重新生成。
+CHROOT_DIR="${CROSSDESK_FNOS_CHROOT:-/var/tmp/crossdesk-fnos/bookworm-amd64}"
+# chroot 里的 /root（xmake 本体和它的包缓存）放在持久目录，重建 chroot 不用重下依赖。
+CHROOT_HOME="${HOME}/.cache/crossdesk-fnos/home"
 CHROOT_SRC="/src"   # 仓库在 chroot 里的挂载点
 
 log()  { printf '==> %s\n' "$*"; }
@@ -26,28 +30,34 @@ need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令 $1。$2"; }
 fpk_arch()  { case "$1" in amd64) echo x86_64 ;; arm64) echo aarch64 ;; *) die "未知架构 $1" ;; esac; }
 gnu_triple(){ case "$1" in amd64) echo x86_64-linux-gnu ;; arm64) echo aarch64-linux-gnu ;; *) die "未知架构 $1" ;; esac; }
 
-# 在 chroot 里执行命令。仓库以只读方式绑到 /src，.build 以读写方式绑到 /build。
+# 在构建环境里以普通用户身份执行命令（bwrap 用户命名空间，映射成 uid 0）。
+# 本机容器没有 CAP_SYS_ADMIN，不能 mount，所以不用 chroot + bind mount。
+# 根文件系统只读；仓库只读绑到 /src，.build 读写绑到 /build，CHROOT_HOME 读写绑到 /root。
 chroot_run() {
-  [ -x "${CHROOT_DIR}/bin/bash" ] || die "chroot 不存在：${CHROOT_DIR}，先运行 fnos/scripts/build-env.sh"
-  mkdir -p "${BUILD_DIR}"
-  sudo mkdir -p "${CHROOT_DIR}${CHROOT_SRC}" "${CHROOT_DIR}/build"
-  local m
-  for m in proc sys dev; do
-    mountpoint -q "${CHROOT_DIR}/$m" || { sudo mount --rbind "/$m" "${CHROOT_DIR}/$m" && sudo mount --make-rslave "${CHROOT_DIR}/$m"; }
-  done
-  mountpoint -q "${CHROOT_DIR}${CHROOT_SRC}" || { sudo mount --bind "${REPO_DIR}" "${CHROOT_DIR}${CHROOT_SRC}"; sudo mount -o remount,bind,ro "${CHROOT_DIR}${CHROOT_SRC}"; }
-  mountpoint -q "${CHROOT_DIR}/build" || sudo mount --bind "${BUILD_DIR}" "${CHROOT_DIR}/build"
-  sudo cp --remove-destination /etc/resolv.conf "${CHROOT_DIR}/etc/resolv.conf"
-  sudo chroot "${CHROOT_DIR}" /usr/bin/env -i HOME=/root PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin \
-    LANG=C.UTF-8 XMAKE_ROOT=y /bin/bash -c "$*"
+  [ -x "${CHROOT_DIR}/bin/bash" ] || die "构建环境不存在：${CHROOT_DIR}，先运行 fnos/scripts/build-env.sh"
+  need bwrap "sudo apt-get install -y bubblewrap"
+  mkdir -p "${BUILD_DIR}" "${CHROOT_HOME}"
+  env -i PATH=/usr/bin:/bin bwrap --unshare-user --uid 0 --gid 0 \
+    --ro-bind "${CHROOT_DIR}" / \
+    --ro-bind "${REPO_DIR}" "${CHROOT_SRC}" \
+    --bind "${BUILD_DIR}" /build \
+    --bind "${CHROOT_HOME}" /root \
+    --ro-bind /etc/resolv.conf /etc/resolv.conf \
+    --proc /proc --dev /dev --tmpfs /tmp --share-net --die-with-parent \
+    --setenv HOME /root --setenv PATH /root/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    --setenv LANG C.UTF-8 --setenv XMAKE_ROOT y \
+    /bin/bash -c "$*"
 }
 
-chroot_umount() {
-  local m
-  for m in build "${CHROOT_SRC#/}" dev sys proc; do
-    mountpoint -q "${CHROOT_DIR}/$m" && sudo umount -R "${CHROOT_DIR}/$m" || true
-  done
+# 在构建环境里以 root 身份执行（只用于 apt 装包；没有 /proc 挂载）。
+chroot_root() {
+  sudo cp --remove-destination /etc/resolv.conf "${CHROOT_DIR}/etc/resolv.conf"
+  sudo chroot "${CHROOT_DIR}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+    DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 /bin/bash -c "$*"
 }
+
+# 兼容旧调用：bwrap 不留挂载，不需要卸载。
+chroot_umount() { :; }
 
 # 收集依赖库到 libdir；主程序的 RPATH 由调用方设置。
 # 每个拷入的库自己设 RUNPATH=$ORIGIN（RUNPATH 不传递给传递依赖，库之间要靠自己的 $ORIGIN 互找）。

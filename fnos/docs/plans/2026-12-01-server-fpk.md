@@ -22,7 +22,7 @@
 - 本机是 Ubuntu 26.04 容器（glibc 2.43），**没有 Docker 服务**。`sudo` 可用，`chroot` 可用，**没有 binfmt_misc**（不能用 QEMU 透明运行 arm64 程序）。
 - `/config`（也就是 `$HOME`）是持久目录，`/usr` 是**易失**的：用 apt 装的东西在容器重置后会消失。构建脚本必须先探测工具，缺了再提示安装。
 - 持久工具：`/config/.local/go/bin/go`、`/config/.local/bin/fnpack`（1.2.3），都不在默认的 `PATH` 里。
-- 已建好 amd64 的 bookworm chroot：`~/.cache/crossdesk-fnos/bookworm-amd64`（mmdebstrap minbase + build-essential）。
+- **执行时更正**：容器没有 CAP_SYS_ADMIN，不能 mount；chroot 放在 ZFS 的 `/config` 上 dpkg 会报 EXDEV。因此构建环境放在 `/var/tmp/crossdesk-fnos/bookworm-amd64`（overlay，易失，`build-env.sh` 重建），编译用 bwrap 用户命名空间（`chroot_run`），装包用 `sudo chroot`（`chroot_root`），xmake 和包缓存在持久的 `~/.cache/crossdesk-fnos/home`。任务 3 及之后步骤里出现的 `~/.cache/crossdesk-fnos/bookworm-amd64` 一律以此为准，`chroot_umount` 已变为空操作。
 - **arm64 策略**：在 amd64 chroot 里交叉编译，使用 `crossbuild-essential-arm64` 和 arm64 的 multiarch 开发库。无法运行 arm64 程序，所以只用 `file` 和 `readelf` 做检查。
 
 ## 文件结构
