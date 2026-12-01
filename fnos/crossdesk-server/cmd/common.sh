@@ -37,10 +37,17 @@ load_settings() {
   return 0
 }
 
-# 取本机出口 IPv4；没有 ip 命令或取不到就输出空
+# 取本机局域网 IPv4：用 metric 最小的默认路由的 src（或其网卡地址）。
+# 不用 ip route get 1.1.1.1：装了代理/VPN（如 198.18.0.0/15 的虚拟网卡）时会选到虚拟网卡。
 default_internal_ip() {
   command -v ip >/dev/null 2>&1 || return 0
-  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
+  local best dev src
+  best="$(ip -4 route show default 2>/dev/null | awk '{m=0;d="";s="";for(i=1;i<NF;i++){if($i=="metric")m=$(i+1);if($i=="dev")d=$(i+1);if($i=="src")s=$(i+1)}print m, d, s}' | sort -n | head -1)"
+  dev="$(echo "$best" | awk '{print $2}')"; src="$(echo "$best" | awk '{print $3}')"
+  if [ -z "$src" ] && [ -n "$dev" ]; then
+    src="$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{sub(/\/.*/,"",$4); print $4; exit}')"
+  fi
+  echo "$src"
   return 0
 }
 
