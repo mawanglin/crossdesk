@@ -209,7 +209,7 @@ mkdir -p "$T/home"; mkfifo "$T/in"
 printf 'root:x:0:0:root:/root:/bin/sh\ncddesk:x:%s:%s::/home/cddesk:/bin/bash\n' "$(id -u)" "$(id -g)" > "$T/passwd"
 printf 'root:x:0:\ncddesk:x:%s:\n' "$(id -g)" > "$T/group"
 ( sleep 40; echo status; sleep 3; echo quit; sleep 30 ) > "$T/in" & feeder=$!
-timeout 70 env -i PATH=/usr/bin:/bin bwrap --unshare-user --unshare-pid --ro-bind "$R" / --bind "$T/home" /home/cddesk \
+timeout 70 env -i PATH=/usr/bin:/bin bwrap --unshare-user --ro-bind "$R" / --bind "$T/home" /home/cddesk \
   --ro-bind "$T/passwd" /etc/passwd --ro-bind "$T/group" /etc/group --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run \
   --ro-bind /etc/resolv.conf /etc/resolv.conf --share-net --die-with-parent \
   --setenv HOME /home/cddesk --setenv USER cddesk --setenv LANG zh_CN.UTF-8 \
