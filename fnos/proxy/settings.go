@@ -97,11 +97,11 @@ func validateOne(k, v string) error {
 		if !reCert.MatchString(v) {
 			return fmt.Errorf("证书名格式不对")
 		}
-	case "CD_ADMIN_USER":
+	case "CD_ADMIN_USER", "CD_WEB_USER":
 		if !reUser.MatchString(v) {
 			return fmt.Errorf("用户名只能用字母、数字和 _.-")
 		}
-	case "CD_ADMIN_PASS":
+	case "CD_ADMIN_PASS", "CD_WEB_PASS":
 		if !rePass.MatchString(v) {
 			return fmt.Errorf("密码只能用字母、数字和 _.,:@%%+=/^-，最长 128 位")
 		}
@@ -150,6 +150,9 @@ func ValidateUpdate(upd, cur map[string]string) error {
 	}
 	if merged["CD_CERT_SOURCE"] == "file" && (merged["CD_CERT_FILE"] == "" || merged["CD_KEY_FILE"] == "") {
 		return fmt.Errorf("证书来源为 file 时必须填写证书和私钥路径")
+	}
+	if (merged["CD_WEB_USER"] == "") != (merged["CD_WEB_PASS"] == "") {
+		return fmt.Errorf("Web 控制端的登录用户名和密码要么都填，要么都不填")
 	}
 	if (merged["CD_ADMIN_USER"] == "") != (merged["CD_ADMIN_PASS"] == "") {
 		return fmt.Errorf("管理后台的用户名和密码要么都填，要么都不填")

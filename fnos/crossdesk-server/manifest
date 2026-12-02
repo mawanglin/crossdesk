@@ -1,5 +1,5 @@
 appname=crossdesk-server
-version=1.7.8-cob.8
+version=1.7.8-cob.9
 display_name=CrossDesk 服务器
 desc=在飞牛上自建 CrossDesk 远程桌面服务：信令、STUN/TURN 中继、浏览器远程控制，带配置页和管理后台。
 source=thirdparty

@@ -42,6 +42,7 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 | `--cert` | 证书来源：`selfsigned` 自签，或 `file` 用已有证书 | selfsigned |
 | `--cert-file` / `--key-file` | `file` 模式的证书（fullchain）和私钥 | |
 | `--admin-user` / `--admin-pass` | 管理后台账号，两项都留空则不启用管理后台 | 不启用 |
+| `--web-user` / `--web-pass` | Web 控制端的登录账号，两项都留空则打开页面不需要登录 | 不需要登录（终端里 `init` 会询问） |
 
 以后修改配置用 `set`，会自动重启服务，例如：`sudo crossdesk-server-ctl set signal_port=9443 web_port=0`。
 
@@ -73,6 +74,21 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 
 - 管理后台：`https://<地址>:9099/admin`
 - Web 控制端：`https://<地址>:9098/`
+
+## Web 控制端的登录密码
+
+Web 控制端只是一个网页版客户端：打开页面后，要连某台设备仍然必须输入它的设备 ID 和连接密码。
+但没设登录密码时，任何知道地址的人都能打开页面，**部署在公网时建议设置**：
+
+```bash
+sudo crossdesk-server-ctl set web_user=viewer web_pass='你的密码'   # 设置（立即生效，服务会重启一次）
+sudo crossdesk-server-ctl set web_user= web_pass=                   # 取消
+```
+
+- 浏览器会弹出系统登录框（HTTP Basic 认证，走 HTTPS，不会明文传输）。
+- 同一 IP 连续输错 10 次，锁定 15 分钟。
+- 密码只能用字母、数字和 `_.,:@%+=/^-`，最长 128 位；用户名不能含冒号。
+- 想彻底不对外提供网页，可以 `set web_port=0` 关闭 Web 控制端。
 
 ## 管理
 

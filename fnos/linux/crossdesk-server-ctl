@@ -64,6 +64,7 @@ usage() {
     --internal-ip IP          本机网卡 IPv4（TURN 监听和中继用，默认取默认路由网卡）
     --signal-port 端口(9099)  --turn-port 端口(3478)  --min-port 端口(50000)  --max-port 端口(60000)
     --web-port 端口(9098)     Web 控制端 HTTPS 端口，0 表示不启用
+    --web-user 用户名 --web-pass 密码     Web 控制端登录账号（公网部署强烈建议设置；都留空则不需要登录）
     --cert selfsigned|file    证书来源：自签（默认）或已有证书文件
     --cert-file 路径 --key-file 路径   file 模式的证书（fullchain）和私钥，需对 ${CD_USER} 用户可读
     --admin-user 用户名 --admin-pass 密码   管理后台账号（都留空则不启用管理后台）
@@ -88,6 +89,7 @@ opt_key() {
     web_port) echo CD_WEB_PORT ;;         cert) echo CD_CERT_SOURCE ;;
     cert_file) echo CD_CERT_FILE ;;       key_file) echo CD_KEY_FILE ;;
     admin_user) echo CD_ADMIN_USER ;;     admin_pass) echo CD_ADMIN_PASS ;;
+    web_user) echo CD_WEB_USER ;;         web_pass) echo CD_WEB_PASS ;;
     *) return 1 ;;
   esac
 }
@@ -163,6 +165,19 @@ cmd_init() {
       OPTS[CD_ADMIN_PASS]="$p1"
     fi
   fi
+  # Web 控制端默认启用：终端里询问登录账号
+  local wp="${OPTS[CD_WEB_PORT]:-$CD_WEB_PORT}"
+  if [ -n "$wp" ] && [ "$wp" != 0 ] && [ -z "${OPTS[CD_WEB_USER]+x}" ] && [ -t 0 ] && [ -z "$CD_WEB_USER" ]; then
+    v=""; prompt v "Web 控制端登录用户名（公网部署建议设置，留空则不需要登录）" ""
+    if [ -n "$v" ]; then
+      OPTS[CD_WEB_USER]="$v"
+      local w1 w2
+      read -r -s -p "Web 控制端登录密码: " w1; echo
+      read -r -s -p "再次输入密码: " w2; echo
+      [ "$w1" = "$w2" ] || die "两次输入的密码不一致"
+      OPTS[CD_WEB_PASS]="$w1"
+    fi
+  fi
   apply_opts
   fix_owner
   echo "配置已保存到 ${SETTINGS}"
@@ -201,7 +216,15 @@ cmd_info() {
   else
     echo "管理后台：未启用（set admin_user=... admin_pass=... 启用）"
   fi
-  web_enabled && echo "Web 控制端：https://${hp}:${CD_WEB_PORT}/"
+  if web_enabled; then
+    if [ -n "$CD_WEB_USER" ]; then
+      echo "Web 控制端：https://${hp}:${CD_WEB_PORT}/（需要登录，用户名 ${CD_WEB_USER}）"
+    else
+      echo "Web 控制端：https://${hp}:${CD_WEB_PORT}/"
+      echo "  注意：Web 控制端没有设置登录密码，任何人都能打开页面（连接设备仍需设备 ID 和连接密码）。"
+      echo "  设置：sudo $(basename "$0") set web_user=<用户名> web_pass=<密码>"
+    fi
+  fi
   echo
   echo "需要对外开放（防火墙 / 安全组 / 路由器转发）："
   echo "  TCP ${CD_SIGNAL_PORT}               信令、管理后台"

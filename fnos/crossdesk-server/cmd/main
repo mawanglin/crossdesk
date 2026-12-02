@@ -86,8 +86,6 @@ resolve_public_ip() {
   return 0
 }
 
-web_enabled() { [ -n "$CD_WEB_PORT" ] && [ "$CD_WEB_PORT" != 0 ]; }
-
 do_start() {
   mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_DIR/db" "$CERT_DIR"
   rm -f "${RUN_DIR}/stopping"

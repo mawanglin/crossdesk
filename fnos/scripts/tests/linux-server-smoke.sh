@@ -80,6 +80,20 @@ code="$(curl -s -o /dev/null -w '%{http_code}' --cacert /tmp/ca.crt https://127.
 [ "$code" = 404 ] || fail "Web 控制端不应列目录（$code）"
 crossdesk-server-ctl status > /tmp/status.log 2>&1 || { cat /tmp/status.log; fail "status 应返回 0"; }
 
+echo "== 4b. Web 控制端登录密码：未登录 401，账号错 401，账号对 200"
+crossdesk-server-ctl set web_user=viewer web_pass=Web.Pass1 < /dev/null > /tmp/set0.log 2>&1 || { cat /tmp/set0.log; fail "设置 Web 登录密码失败"; }
+wait_listen 19098 t || fail "设置登录密码重启后 19098 没有监听"
+web_code() { curl -s -o /dev/null -w '%{http_code}' --cacert /tmp/ca.crt "$@"; }
+for _ in $(seq 1 10); do [ "$(web_code https://127.0.0.1:19098/)" != 000 ] && break; sleep 1; done
+[ "$(web_code https://127.0.0.1:19098/)" = 401 ] || fail "未登录访问首页应 401"
+[ "$(web_code https://127.0.0.1:19098/config.js)" = 401 ] || fail "未登录访问 config.js 应 401"
+[ "$(web_code -u viewer:wrong https://127.0.0.1:19098/)" = 401 ] || fail "密码错误应 401"
+[ "$(web_code -u viewer:Web.Pass1 https://127.0.0.1:19098/)" = 200 ] || fail "账号正确应 200"
+curl -sf --cacert /tmp/ca.crt -u viewer:Web.Pass1 https://127.0.0.1:19098/config.js | grep -q 'wss://127.0.0.1:19099' || fail "登录后 config.js 内容不对"
+crossdesk-server-ctl info 2>/dev/null | grep -q "需要登录，用户名 viewer" || fail "info 应显示 Web 控制端需要登录"
+crossdesk-server-ctl set web_user=viewer < /dev/null > /dev/null 2>&1 && grep -q '^CD_WEB_PASS=$' /etc/crossdesk-server/settings.env && fail "不应只剩用户名"
+crossdesk-server-ctl set web_user= web_pass= < /dev/null > /dev/null 2>&1 || fail "清空 Web 登录密码失败"
+
 echo "== 5. set 关闭 Web 控制端：自动重启后 19098 不再监听，其余照常"
 crossdesk-server-ctl set web_port=0 < /dev/null > /tmp/set.log 2>&1 || { cat /tmp/set.log; fail "set 失败"; }
 grep -q "服务已重启" /tmp/set.log || { cat /tmp/set.log; fail "set 后应重启服务"; }

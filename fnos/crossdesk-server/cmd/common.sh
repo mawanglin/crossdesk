@@ -48,7 +48,7 @@ log_msg() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null; }
 load_settings() {
   CD_PUBLIC_HOST=""; CD_INTERNAL_IP=""; CD_SIGNAL_PORT=9099; CD_TURN_PORT=3478
   CD_MIN_PORT=50000; CD_MAX_PORT=60000; CD_CERT_SOURCE=selfsigned; CD_FNOS_CERT=""
-  CD_CERT_FILE=""; CD_KEY_FILE=""; CD_WEB_PORT=""
+  CD_CERT_FILE=""; CD_KEY_FILE=""; CD_WEB_PORT=""; CD_WEB_USER=""; CD_WEB_PASS=""
   CD_ADMIN_USER=""; CD_ADMIN_PASS=""; COTURN_AUTH_SECRET=""; COTURN_STATELESS_NONCE_SECRET=""
   # shellcheck disable=SC1090
   [ -f "$SETTINGS" ] && . "$SETTINGS"
@@ -69,6 +69,9 @@ default_internal_ip() {
   return 0
 }
 
+# 通用 Linux 版是否启用 Web 控制端（load_settings 之后调用）
+web_enabled() { [ -n "$CD_WEB_PORT" ] && [ "$CD_WEB_PORT" != 0 ]; }
+
 # 写一份默认配置（文件已存在就不动）。install_callback 和 crossdesk-server-ctl init 共用。
 write_default_settings() {
   [ -f "$SETTINGS" ] && return 0
@@ -88,6 +91,8 @@ CD_FNOS_CERT=
 CD_CERT_FILE=
 CD_KEY_FILE=
 CD_WEB_PORT=${web}
+CD_WEB_USER=
+CD_WEB_PASS=
 CD_ADMIN_USER=
 CD_ADMIN_PASS=
 COTURN_AUTH_SECRET=$(openssl rand -hex 32)
