@@ -1,0 +1,79 @@
+#!/bin/bash
+# start | stop | restart | status
+# 两个服务：proxy（状态页后端）和 desktop（launch.sh），各由一个监管循环运行：
+# 异常退出最多重启 3 次（间隔 1、2、4 秒），之后 state 记 failed:<退出码>。
+# stop：先往控制台发 quit，让 CrossDesk 正常退出，10 秒后整组结束。
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+LAUNCH="${LAUNCH_CMD:-${CMD_DIR}/launch.sh}"
+PROXY_BIN="${PROXY_BIN:-${APP}/bin/${FA}/crossdesk-fnos-proxy}"
+
+# shellcheck disable=SC2329
+supervise() {
+  local name="$1"; shift
+  local tries=0 delay=1 rc
+  while :; do
+    echo running > "${RUN_DIR}/${name}.state"
+    "$@" >> "${LOG_DIR}/${name}.log" 2>&1
+    rc=$?
+    [ -f "${RUN_DIR}/stopping" ] && { echo stopped > "${RUN_DIR}/${name}.state"; exit 0; }
+    log_msg "${name} 退出，退出码 ${rc}"
+    if [ "$tries" -ge 3 ]; then echo "failed:${rc}" > "${RUN_DIR}/${name}.state"; exit 1; fi
+    tries=$((tries + 1)); sleep "$delay"; delay=$((delay * 2))
+  done
+}
+pid_alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+start_one() {
+  local name="$1"; shift
+  local pidf="${RUN_DIR}/${name}.pid"
+  pid_alive "$pidf" && return 0
+  setsid bash -c "$(declare -f supervise log_msg); RUN_DIR='${RUN_DIR}' LOG_DIR='${LOG_DIR}' LOG_FILE='${LOG_FILE}'; supervise \"\$@\"" \
+    _ "$name" "$@" < /dev/null > /dev/null 2>&1 9>&- &
+  echo $! > "$pidf"
+  log_msg "${name} 已启动（监管进程 $!）"
+}
+stop_one() {  # stop_one <名字> <优雅等待秒数>
+  local name="$1" wait="$2" pidf="${RUN_DIR}/$1.pid" pid n=0
+  if [ -f "$pidf" ]; then
+    pid="$(cat "$pidf")"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      while kill -0 "$pid" 2>/dev/null && [ "$n" -lt "$wait" ]; do sleep 1; n=$((n + 1)); done
+      kill -TERM -- "-${pid}" 2>/dev/null; sleep 1
+      kill -KILL -- "-${pid}" 2>/dev/null
+    fi
+    rm -f "$pidf"
+  fi
+  echo stopped > "${RUN_DIR}/${name}.state"
+}
+
+do_start() {
+  mkdir -p "$RUN_DIR" "$LOG_DIR" "$HOME_DIR" "$CA_DIR"
+  rm -f "${RUN_DIR}/stopping"
+  start_one proxy env PROXY_MODE=desktop GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-desktop \
+    SETTINGS_FILE="$SETTINGS" STATUS_HTML_DIR="${APP}/share/desktop-status" CONSOLE_LOG="$CONSOLE_LOG" \
+    CA_DIR="$CA_DIR" LOG_FILE="$LOG_FILE" CTL_CMD="$CTL_CMD" RUN_DIR="$RUN_DIR" "$PROXY_BIN"
+  start_one desktop bash "$LAUNCH"
+}
+do_stop() {
+  mkdir -p "$RUN_DIR"; touch "${RUN_DIR}/stopping"
+  if pid_alive "${RUN_DIR}/desktop.pid"; then console_send quit || true; stop_one desktop 10; else stop_one desktop 0; fi
+  stop_one proxy 0
+  rm -f "$APP_SOCK"
+}
+svc_state() {
+  local s; s="$(cat "${RUN_DIR}/$1.state" 2>/dev/null || echo stopped)"
+  case "$s" in failed:*) echo "$s" ;; running) pid_alive "${RUN_DIR}/$1.pid" && echo running || echo stopped ;; *) echo stopped ;; esac
+}
+do_status() { [ "$(svc_state proxy)" = running ] && [ "$(svc_state desktop)" = running ]; }
+with_lock() {
+  mkdir -p "$RUN_DIR"; exec 9> "${RUN_DIR}/cmd.lock"
+  flock -w 60 9 || { log_msg "另一个操作正在进行"; exit 1; }
+}
+case "${1:-}" in
+  start)   with_lock; do_start ;;
+  stop)    with_lock; do_stop ;;
+  restart) with_lock; do_stop; do_start ;;
+  status)  do_status; exit $? ;;
+  *) echo "用法：$0 start|stop|restart|status"; exit 1 ;;
+esac
+exit 0

@@ -1,0 +1,12 @@
+#!/bin/bash
+# 首次安装 / 升级：建目录、写默认配置。rootfs 在 cmd/main start 时（launch.sh）按需解压。
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+mkdir -p "$VAR" "$HOME_DIR" "$CA_DIR" "$LOG_DIR" "$RUN_DIR"
+chmod 0750 "$VAR"
+chmod g+wx "$APP" 2>/dev/null || true   # 代理要在应用目录下创建 app.sock
+if [ ! -f "$SETTINGS" ]; then
+  umask 077
+  printf '# 由 crossdesk-desktop 状态页维护\nCDD_SIZE=1920x1080\nCDD_SERVER=official\nCDD_HOST=\nCDD_PORT=\n' > "$SETTINGS"
+fi
+exit 0

@@ -1,0 +1,9 @@
+#!/bin/bash
+# 卸载前置：先停桌面，再按卸载向导决定是否删数据（只有明确选了删除才删；命令行流程没有向导答案）。
+set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+"/var/apps/${TRIM_APPNAME:-crossdesk-desktop}/cmd/main" stop >/dev/null 2>&1 || true
+if [ "${cdd_delete_data:-false}" = "true" ] && [ -n "${TRIM_PKGVAR:-}" ]; then
+  rm -rf "${TRIM_PKGVAR:?}"/*
+fi
+exit 0

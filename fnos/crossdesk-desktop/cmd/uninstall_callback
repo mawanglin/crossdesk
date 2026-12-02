@@ -1,0 +1,5 @@
+#!/bin/bash
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+rm -rf "$RUN_DIR" "$APP_SOCK"
+exit 0
