@@ -139,3 +139,17 @@ func TestNoDirectoryListingAndNoTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminSlashMapsToUpstreamAdmin(t *testing.T) {
+	var got string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.URL.Path }))
+	defer up.Close()
+	r := newTestRouter(t, up.URL)
+	if rr := get(r, "/app/crossdesk-server/admin"); rr.Code != http.StatusFound || rr.Header().Get("Location") != "/app/crossdesk-server/admin/" {
+		t.Fatalf("%d %s", rr.Code, rr.Header().Get("Location"))
+	}
+	get(r, "/app/crossdesk-server/admin/")
+	if got != "/admin" {
+		t.Fatalf("上游收到 %q，应为 /admin", got)
+	}
+}

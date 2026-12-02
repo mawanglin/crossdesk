@@ -105,6 +105,14 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) admin(w http.ResponseWriter, r *http.Request, p string) {
+	// 上游页面只在 /admin（无斜杠）。网关下统一用 /admin/，页面里的相对路径 assets/、../api/admin/ 才能解析对。
+	switch p {
+	case "/admin":
+		http.Redirect(w, r, rt.Prefix+"/admin/", http.StatusFound)
+		return
+	case "/admin/":
+		p = "/admin"
+	}
 	up, err := rt.upstream()
 	if err != nil {
 		log.Printf("读取配置失败：%v", err)
