@@ -4,9 +4,9 @@
     "items": [
       {
         "type": "switch",
-        "field": "cd_keep_data",
-        "label": "保留设置、证书和设备数据库（关闭则彻底清除，不可恢复）",
-        "initValue": "true"
+        "field": "cd_delete_data",
+        "label": "同时删除设置、证书和设备数据库（不可恢复；关闭则保留，重装后可继续使用）",
+        "initValue": "false"
       }
     ]
   }
