@@ -23,6 +23,12 @@
     git -C fnos/upstream/crossdesk-web-client fetch && git -C fnos/upstream/crossdesk-web-client checkout origin/main
     bash fnos/scripts/build.sh server     # 补丁打不上会直接报错
 
+## 安装与升级
+
+在飞牛应用中心“手动安装”上传 fpk，**升级也在应用中心里做**。
+不要用 `appcenter-cli install-local` 升级：它会先卸载旧版，再从只有 root 能进的临时目录运行新版的 `install_init`；本应用的生命周期脚本以应用用户 `cdsvc` 身份运行，进不去这个目录，安装会失败并回滚，**数据目录也会被一起删掉**（2026-12-02 真机实测，失败了两次）。
+`appcenter-cli install-fpk` 只能用于首次安装。
+
 ## 证书
 
 配置页“证书来源”二选一：
