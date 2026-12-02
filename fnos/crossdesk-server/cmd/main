@@ -126,7 +126,12 @@ do_start() {
     --stateless-nonce-secret="$COTURN_STATELESS_NONCE_SECRET"
     --cert="${CERT_DIR}/api.crossdesk.cn_bundle.crt" --pkey="${CERT_DIR}/api.crossdesk.cn.key"
     --log-file=stdout --log-min-level=warning --new-log-timestamp --cli=false --no-multicast-peers
-    --pidfile="${RUN_DIR}/turnserver.real.pid" --userdb="${DATA_DIR}/turndb")
+    --pidfile="${RUN_DIR}/turnserver.real.pid" --userdb="${DATA_DIR}/turndb"
+    # 与上游一致：不中继到内网和云元数据地址（防止被当跳板），但放行 NAS 自己（被控端 crossdesk-desktop 就在这台机器上）
+    --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255
+    --denied-peer-ip=192.168.0.0-192.168.255.255 --denied-peer-ip=169.254.0.0-169.254.255.255
+    --denied-peer-ip=100.100.100.200)
+  [ -n "$CD_INTERNAL_IP" ] && turn_args+=(--allowed-peer-ip="$CD_INTERNAL_IP")
   start_one turnserver "${BIN}/turnserver" "${turn_args[@]}"
 }
 

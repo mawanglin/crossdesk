@@ -24,7 +24,18 @@ cp -a "${FNOS_DIR}/upstream/crossdesk-server/src/admin/web" "${APPD}/share/admin
 sed -i 's#"/admin/assets/#"assets/#g' "${APPD}/share/admin-web/index.html"
 sed -i -e "s#'/admin/assets/#'assets/#g" -e "s#'/api/admin/#'../api/admin/#g" -e 's#`/api/admin/#`../api/admin/#g' \
   "${APPD}/share/admin-web/admin.js"
-if grep -nE "[\"'\`]/(admin|api/admin)/" "${APPD}/share/admin-web/"*.html "${APPD}/share/admin-web/"*.js; then
+# 多页面（cli 分支起）：导航链接改相对路径；页面判断只看路径最后一段（网关下路径带前缀）
+sed -i 's#href="/admin/\([a-z]*\)"#href="\1"#g' "${APPD}/share/admin-web/index.html"
+python3 - "${APPD}/share/admin-web/admin.js" <<'PY' || die "admin.js 的 pagePath 写法变了，需要更新替换规则"
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "const pagePath = window.location.pathname.replace(/\\/$/, '');"
+new = "const pagePath = '/admin/' + window.location.pathname.replace(/\\/$/, '').split('/').pop();"
+if old not in s: sys.exit(1)
+open(p, 'w').write(s.replace(old, new))
+PY
+# 剩下的 '/admin/xxx' 只出现在 pagePath 的计算和比较里（不发请求），检查时排除
+if grep -nE "[\"'\`]/(admin|api/admin)/" "${APPD}/share/admin-web/"*.html "${APPD}/share/admin-web/"*.js | grep -v "pagePath"; then
   die "管理后台前端里还有绝对路径（见上），需要补充替换规则"
 fi
 

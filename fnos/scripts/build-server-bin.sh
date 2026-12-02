@@ -21,7 +21,8 @@ done
 if [ "$ARCH" = amd64 ]; then
   XF="-m release -y"
 else
-  XF="-m release -y -p linux -a arm64 --cross=aarch64-linux-gnu- --toolchain=cross"
+  # --ar/--arflags：xmake 的 openssl3 包交叉编译时把 ARFLAGS 置空，gcc-ar 会报 "two different operation options"
+  XF="-m release -y -p linux -a arm64 --cross=aarch64-linux-gnu- --toolchain=cross --ar=aarch64-linux-gnu-ar --arflags=-cr"
 fi
 chroot_run "cd /build/$(basename "$SRC") && xmake f ${XF} && xmake build -y crossdesk_server"
 

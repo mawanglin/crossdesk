@@ -4,7 +4,7 @@
 [submodule "fnos/upstream/crossdesk-server"]
 	path = fnos/upstream/crossdesk-server
 	url = https://github.com/kunkundi/crossdesk-server.git
-	branch = admin-dashboard
+	branch = cli
 [submodule "fnos/upstream/crossdesk-web-client"]
 	path = fnos/upstream/crossdesk-web-client
 	url = https://github.com/kunkundi/crossdesk-web-client.git
