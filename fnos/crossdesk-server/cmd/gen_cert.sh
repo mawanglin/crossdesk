@@ -15,9 +15,23 @@ BUNDLE="${OUT}/api.crossdesk.cn_bundle.crt"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 if [ ! -s "$ROOT_KEY" ] || [ ! -s "$ROOT_CRT" ]; then
-  openssl req -x509 -newkey rsa:4096 -nodes -sha256 -days 3650 \
-    -keyout "$ROOT_KEY" -out "$ROOT_CRT" -subj "/O=CrossDesk fnOS/CN=CrossDesk fnOS Root CA" \
-    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+  # 用自带的配置文件，不用 -addext：OpenSSL 1.1.1 的 req -x509 会先套用系统配置里的 v3_ca，
+  # 再加 -addext，得到重复的 basicConstraints，证书会被判为无效（Debian 11 实测）
+  cat > "${TMP}/root.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+O = CrossDesk fnOS
+CN = CrossDesk fnOS Root CA
+[v3]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+EOF
+  openssl req -x509 -config "${TMP}/root.cnf" -newkey rsa:4096 -nodes -sha256 -days 3650 \
+    -keyout "$ROOT_KEY" -out "$ROOT_CRT" 2>/dev/null
 fi
 
 san=""

@@ -1,6 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC2016  # 单引号里的 $ 和反引号是要原样传递的字面内容
-# 用法：build.sh server [--skip-native] | build.sh desktop [amd64|arm64]
+# 用法：build.sh server [--skip-native] | build.sh linux-server | build.sh desktop [amd64|arm64]
+#   server：飞牛 fpk，同时打通用 Linux 包（dist/linux 下的 tar.gz / deb / rpm，amd64 + arm64）
+#   linux-server：只重打通用 Linux 包（复用 crossdesk-server/app 里已组装好的内容）
 #   --skip-native：跳过 C/C++ 编译，复用 .build/out 里已有的 crossdesk_server 和 turnserver（只改了脚本或前端时用）
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -52,6 +54,8 @@ build_server() {
     log "清理旧版本：${old[*]}"
     rm -f "${old[@]}"
   fi
+
+  bash "${FNOS_DIR}/scripts/pack-linux-server.sh"
 }
 
 build_desktop() {
@@ -88,6 +92,7 @@ case "${1:-}" in
   server)
     need patchelf "sudo apt-get install -y patchelf"
     build_server "${2:-}" ;;
+  linux-server) bash "${FNOS_DIR}/scripts/pack-linux-server.sh" ;;
   desktop) build_desktop "${2:-amd64}" ;;
-  *) die "用法：build.sh server [--skip-native] | build.sh desktop [amd64|arm64]" ;;
+  *) die "用法：build.sh server [--skip-native] | build.sh linux-server | build.sh desktop [amd64|arm64]" ;;
 esac

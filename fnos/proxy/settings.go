@@ -18,6 +18,7 @@ var (
 	reHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
 	reCert = regexp.MustCompile(`^[A-Za-z0-9._*-]{0,253}$`)
 	reUser = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,64}$`)
+	rePath = regexp.MustCompile(`^(/[A-Za-z0-9_.@+-]+)+$`)
 	rePass = regexp.MustCompile(`^[A-Za-z0-9_.,:@%+=/^-]{0,128}$`)
 	// 写入 settings.env 的值会被 bash source，只放行安全字符（* 用于通配证书名）
 	reValue = regexp.MustCompile(`^[A-Za-z0-9_.,:@%+=/^*-]*$`)
@@ -79,8 +80,18 @@ func validateOne(k, v string) error {
 	case "CD_MIN_PORT", "CD_MAX_PORT":
 		return port(v, 1024)
 	case "CD_CERT_SOURCE":
-		if v != "selfsigned" && v != "fnos" {
-			return fmt.Errorf("证书来源只能是 selfsigned 或 fnos")
+		if v != "selfsigned" && v != "fnos" && v != "file" {
+			return fmt.Errorf("证书来源只能是 selfsigned、fnos 或 file")
+		}
+	case "CD_CERT_FILE", "CD_KEY_FILE":
+		// 通用 Linux 版用：已有证书的绝对路径
+		if v != "" && (!rePath.MatchString(v) || strings.Contains(v, "/../") || strings.HasSuffix(v, "/..")) {
+			return fmt.Errorf("必须是绝对路径，只能含字母、数字和 _.@+-")
+		}
+	case "CD_WEB_PORT":
+		// 通用 Linux 版用：Web 控制端的 HTTPS 端口，空或 0 表示不启用
+		if v != "" && v != "0" {
+			return port(v, 1)
 		}
 	case "CD_FNOS_CERT":
 		if !reCert.MatchString(v) {
@@ -131,6 +142,14 @@ func ValidateUpdate(upd, cur map[string]string) error {
 		if p >= lo && p <= hi {
 			return fmt.Errorf("信令端口和 TURN 端口不能落在媒体端口范围内")
 		}
+	}
+	if wp, _ := strconv.Atoi(merged["CD_WEB_PORT"]); wp > 0 {
+		if wp == sp || wp == tp || (wp >= lo && wp <= hi) {
+			return fmt.Errorf("Web 控制端端口不能和信令、TURN 端口相同，也不能落在媒体端口范围内")
+		}
+	}
+	if merged["CD_CERT_SOURCE"] == "file" && (merged["CD_CERT_FILE"] == "" || merged["CD_KEY_FILE"] == "") {
+		return fmt.Errorf("证书来源为 file 时必须填写证书和私钥路径")
 	}
 	if (merged["CD_ADMIN_USER"] == "") != (merged["CD_ADMIN_PASS"] == "") {
 		return fmt.Errorf("管理后台的用户名和密码要么都填，要么都不填")

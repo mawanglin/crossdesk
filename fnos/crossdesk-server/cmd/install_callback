@@ -5,23 +5,7 @@
 install -d -m 0750 -o "$TRIM_USERNAME" -g "$TRIM_GROUPNAME" "$VAR" "$CERT_DIR" "$DATA_DIR" "$DATA_DIR/db" "$LOG_DIR" "$RUN_DIR"
 chgrp "$TRIM_GROUPNAME" "$APP" && chmod g+wx "$APP"   # 代理要在应用目录下创建 app.sock
 if [ ! -f "$SETTINGS" ]; then
-  umask 077
-  cat > "$SETTINGS" <<EOT
-# 由 crossdesk-server 配置页维护，请勿手动加引号
-CD_PUBLIC_HOST=
-CD_INTERNAL_IP=$(default_internal_ip)
-CD_SIGNAL_PORT=9099
-CD_TURN_PORT=3478
-CD_MIN_PORT=50000
-CD_MAX_PORT=60000
-CD_CERT_SOURCE=selfsigned
-CD_FNOS_CERT=
-CD_ADMIN_USER=
-CD_ADMIN_PASS=
-COTURN_AUTH_SECRET=$(openssl rand -hex 32)
-COTURN_STATELESS_NONCE_SECRET=$(openssl rand -hex 32)
-EOT
-  chmod 600 "$SETTINGS"
+  write_default_settings
   chown "$TRIM_USERNAME:$TRIM_GROUPNAME" "$SETTINGS"
 fi
 # 已有配置里的对内 IP 若是代理/VPN 虚拟网卡的 198.18.0.0/15（旧版本识别错误），换成默认路由网卡的地址

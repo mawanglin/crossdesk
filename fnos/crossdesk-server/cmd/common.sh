@@ -16,7 +16,10 @@ APP="${TRIM_APPDEST}"
 BIN="${APP}/bin/${FA}"
 SHARE="${APP}/share"
 VAR="${TRIM_PKGVAR}"
-SETTINGS="${VAR}/settings.env"
+# 通用 Linux 版把配置放在 /etc/crossdesk-server（由 crossdesk-server-ctl 设置 CD_SETTINGS_FILE）
+SETTINGS="${CD_SETTINGS_FILE:-${VAR}/settings.env}"
+# fnos：经飞牛网关访问配置页；linux：通用 Linux 版，没有网关，Web 控制端直接监听 CD_WEB_PORT
+CD_PLATFORM="${CD_PLATFORM:-fnos}"
 CERT_DIR="${VAR}/certs"
 DATA_DIR="${VAR}/data"
 LOG_DIR="${VAR}/logs"
@@ -27,11 +30,25 @@ APP_SOCK="${APP}/app.sock"
 # 文件属主 root:www-data、权限 0660；cdsvc 通过 config/privilege 的 join-groups 加入 www-data 组来读取。
 FNOS_CERT_DIRS="${FNOS_CERT_DIRS:-/usr/trim/var/trim_connect/ssls}"
 
+# 通用 Linux 版自带 glibc（lib/<架构>/glibc，含 ld.so 和 min-version）。系统 glibc 比 min-version 旧
+# （如 Ubuntu 22.04、RHEL 9）时用自带的 ld.so 启动原生程序；系统够新就直接运行，避免和系统 NSS 模块混用。
+# fpk 没有这个目录，直接执行。用法："${NATIVE[@]}" "${BIN}/程序" 参数...
+NATIVE=()
+if [ -f "${APP}/lib/${FA}/glibc/ld.so" ]; then
+  _need="$(cat "${APP}/lib/${FA}/glibc/min-version" 2>/dev/null)"
+  _have="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+  if [ -z "$_need" ] || [ -z "$_have" ] || [ "$(printf '%s\n%s\n' "$_have" "$_need" | sort -V | head -1)" != "$_need" ]; then
+    NATIVE=("${APP}/lib/${FA}/glibc/ld.so" --library-path "${APP}/lib/${FA}/glibc:${APP}/lib/${FA}")
+  fi
+  unset _need _have
+fi
+
 log_msg() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null; }
 
 load_settings() {
   CD_PUBLIC_HOST=""; CD_INTERNAL_IP=""; CD_SIGNAL_PORT=9099; CD_TURN_PORT=3478
   CD_MIN_PORT=50000; CD_MAX_PORT=60000; CD_CERT_SOURCE=selfsigned; CD_FNOS_CERT=""
+  CD_CERT_FILE=""; CD_KEY_FILE=""; CD_WEB_PORT=""
   CD_ADMIN_USER=""; CD_ADMIN_PASS=""; COTURN_AUTH_SECRET=""; COTURN_STATELESS_NONCE_SECRET=""
   # shellcheck disable=SC1090
   [ -f "$SETTINGS" ] && . "$SETTINGS"
@@ -52,19 +69,48 @@ default_internal_ip() {
   return 0
 }
 
+# 写一份默认配置（文件已存在就不动）。install_callback 和 crossdesk-server-ctl init 共用。
+write_default_settings() {
+  [ -f "$SETTINGS" ] && return 0
+  local web=""
+  [ "$CD_PLATFORM" = linux ] && web=9098
+  ( umask 077
+    cat > "$SETTINGS" <<EOT
+# 由 crossdesk-server 配置页维护，请勿手动加引号
+CD_PUBLIC_HOST=
+CD_INTERNAL_IP=$(default_internal_ip)
+CD_SIGNAL_PORT=9099
+CD_TURN_PORT=3478
+CD_MIN_PORT=50000
+CD_MAX_PORT=60000
+CD_CERT_SOURCE=selfsigned
+CD_FNOS_CERT=
+CD_CERT_FILE=
+CD_KEY_FILE=
+CD_WEB_PORT=${web}
+CD_ADMIN_USER=
+CD_ADMIN_PASS=
+COTURN_AUTH_SECRET=$(openssl rand -hex 32)
+COTURN_STATELESS_NONCE_SECRET=$(openssl rand -hex 32)
+EOT
+  )
+  chmod 600 "$SETTINGS"
+}
+
 # 证书准备。selfsigned：证书缺失，或者公网地址/对内 IP 变了，就重新签发服务器证书（根证书复用）。
-# fnos：从飞牛证书目录复制（任务 13 实现），失败时回退到自签。
+# fnos：从飞牛证书目录复制；file：从 CD_CERT_FILE / CD_KEY_FILE 复制（通用 Linux 版，如 certbot 的证书）。
+# 两者失败时都回退到自签。
 # 签发失败只记日志；随后 check_ready 发现证书缺失，就只起配置页。
 prepare_certs() {
   [ -n "$CD_PUBLIC_HOST" ] || return 0
-  if [ "$CD_CERT_SOURCE" = fnos ]; then
-    if copy_fnos_cert; then
+  if [ "$CD_CERT_SOURCE" = fnos ] || [ "$CD_CERT_SOURCE" = file ]; then
+    if copy_ext_cert; then
       rm -f "${CERT_DIR}/.selfsigned-for"   # 以后切回自签时要重新签发
       return 0
     fi
-    log_msg "读取飞牛证书「${CD_FNOS_CERT}」失败，回退到自签证书"
+    log_msg "读取证书（${CD_CERT_SOURCE}：${CD_FNOS_CERT}${CD_CERT_FILE}）失败，回退到自签证书"
   fi
-  rm -f "${CERT_DIR}/.fnos-from"   # 当前不是飞牛证书：不起 certwatch，切回飞牛证书时重新复制
+  rm -f "${CERT_DIR}/.ext-from" "${CERT_DIR}/.fnos-from"   # 当前不是外部证书：不起 certwatch，切回时重新复制
   local stamp="${CERT_DIR}/.selfsigned-for" want="${CD_PUBLIC_HOST} ${CD_INTERNAL_IP}"
   if [ -s "${CERT_DIR}/api.crossdesk.cn.key" ] && [ -s "${CERT_DIR}/api.crossdesk.cn_bundle.crt" ] \
      && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
@@ -107,27 +153,39 @@ fnos_cert_src() {
   printf '%s\t%s\n' "$crt" "$key"
 }
 
-# 把飞牛证书复制成 api.crossdesk.cn.key / api.crossdesk.cn_bundle.crt。
-# 来源没变（.fnos-from 里记的路径和指纹一致）就不动；读不了、私钥和证书不配对都返回 1。
-copy_fnos_cert() {
+# 当前证书来源（fnos 或 file）的“证书路径<TAB>私钥路径”；不是外部证书或找不到返回 1
+ext_cert_src() {
+  case "$CD_CERT_SOURCE" in
+    fnos) fnos_cert_src ;;
+    file)
+      [ -n "$CD_CERT_FILE" ] && [ -n "$CD_KEY_FILE" ] && [ -f "$CD_CERT_FILE" ] && [ -f "$CD_KEY_FILE" ] || return 1
+      printf '%s\t%s\n' "$CD_CERT_FILE" "$CD_KEY_FILE" ;;
+    *) return 1 ;;
+  esac
+}
+
+# 把外部证书（飞牛证书或证书文件）复制成 api.crossdesk.cn.key / api.crossdesk.cn_bundle.crt。
+# 来源没变（.ext-from 里记的路径和指纹一致）就不动；读不了、私钥和证书不配对都返回 1。
+copy_ext_cert() {
   local src crt key sig tmp
-  src="$(fnos_cert_src)" || return 1
+  src="$(ext_cert_src)" || return 1
   crt="${src%%$'\t'*}"; key="${src#*$'\t'}"
-  sig="$(fnos_cert_sig "$crt" "$key")" || return 1
-  if [ "$(cat "${CERT_DIR}/.fnos-from" 2>/dev/null)" = "$sig" ] \
+  sig="$(ext_cert_sig "$crt" "$key")" || return 1
+  if [ "$(cat "${CERT_DIR}/.ext-from" 2>/dev/null)" = "$sig" ] \
      && [ -s "${CERT_DIR}/api.crossdesk.cn.key" ] && [ -s "${CERT_DIR}/api.crossdesk.cn_bundle.crt" ]; then
     return 0
   fi
   [ "$(openssl x509 -in "$crt" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ] \
-    || { log_msg "飞牛证书 ${crt} 与私钥不配对"; return 1; }
+    || { log_msg "证书 ${crt} 与私钥不配对"; return 1; }
   tmp="$(mktemp -d "${CERT_DIR}/.tmp.XXXXXX")" || return 1
   if cp "$key" "${tmp}/k" && cp "$crt" "${tmp}/c"; then
     chmod 600 "${tmp}/k"; chmod 644 "${tmp}/c"
     mv -f "${tmp}/k" "${CERT_DIR}/api.crossdesk.cn.key"
     mv -f "${tmp}/c" "${CERT_DIR}/api.crossdesk.cn_bundle.crt"
     rm -rf "$tmp"
-    echo "$sig" > "${CERT_DIR}/.fnos-from"
-    log_msg "已使用飞牛证书：${crt}"
+    echo "$sig" > "${CERT_DIR}/.ext-from"
+    rm -f "${CERT_DIR}/.fnos-from"   # 旧版本的记录文件
+    log_msg "已使用证书：${crt}"
     return 0
   fi
   rm -rf "$tmp"
@@ -135,17 +193,17 @@ copy_fnos_cert() {
 }
 
 # 来源签名：证书路径 + 证书和私钥内容的 sha256（读不到私钥就失败）
-fnos_cert_sig() {
+ext_cert_sig() {
   local h
   h="$(cat "$1" "$2" 2>/dev/null | sha256sum | awk '{print $1}')" || return 1
   [ -r "$2" ] && [ -r "$1" ] || return 1
   echo "$1 $h"
 }
 
-# 飞牛证书来源有变化（续期了，或者换了证书）返回 0
-fnos_cert_changed() {
+# 外部证书来源有变化（续期了，或者换了证书）返回 0
+ext_cert_changed() {
   local src sig
-  src="$(fnos_cert_src)" || return 1
-  sig="$(fnos_cert_sig "${src%%$'\t'*}" "${src#*$'\t'}")" || return 1
-  [ "$(cat "${CERT_DIR}/.fnos-from" 2>/dev/null)" != "$sig" ]
+  src="$(ext_cert_src)" || return 1
+  sig="$(ext_cert_sig "${src%%$'\t'*}" "${src#*$'\t'}")" || return 1
+  [ "$(cat "${CERT_DIR}/.ext-from" 2>/dev/null)" != "$sig" ]
 }

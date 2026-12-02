@@ -1,5 +1,7 @@
 #!/bin/bash
-# start | stop | restart | status
+# start | stop | restart | status | run
+# run：前台运行（通用 Linux 版的 systemd 服务用）。启动后一直等待，收到 SIGTERM/SIGINT 时停止全部进程后退出；
+#      有进程彻底失败（failed:*）时以 1 退出，让 systemd 按 Restart=on-failure 整体重启。
 # 各进程（proxy、crossdesk_server、turnserver，用飞牛证书时还有 certwatch）各由一个监管循环（supervise）运行：异常退出最多重启 3 次（间隔 1、2、4 秒），
 # 之后在 run/<名字>.state 里记下 failed:<退出码>。监管循环用 setsid 起在独立进程组里，
 # pid 文件记的是监管进程 pid（同时是进程组 id），stop 时整组结束。
@@ -65,8 +67,9 @@ check_ready() {
   if pid_alive "${RUN_DIR}/crossdesk_server.pid" || pid_alive "${RUN_DIR}/turnserver.pid"; then
     return 0
   fi
-  local p
-  for p in "$CD_SIGNAL_PORT" "$CD_TURN_PORT"; do
+  local p ports=("$CD_SIGNAL_PORT" "$CD_TURN_PORT")
+  [ "$CD_PLATFORM" = linux ] && web_enabled && ports+=("$CD_WEB_PORT")
+  for p in "${ports[@]}"; do
     if port_busy "$p"; then
       log_msg "端口 ${p} 已被占用，信令和中继不启动"
       echo "端口 ${p} 已被占用" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
@@ -83,28 +86,41 @@ resolve_public_ip() {
   return 0
 }
 
+web_enabled() { [ -n "$CD_WEB_PORT" ] && [ "$CD_WEB_PORT" != 0 ]; }
+
 do_start() {
   mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_DIR/db" "$CERT_DIR"
   rm -f "${RUN_DIR}/stopping"
   load_settings
   prepare_certs
-  local proxy_env=(GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-server
-    SETTINGS_FILE="$SETTINGS" CONFIG_HTML_DIR="${SHARE}/server-config" WEB_DIR="${SHARE}/web-client"
-    CERT_DIR="$CERT_DIR" LOG_FILE="$LOG_FILE" CTL_CMD="$CTL_CMD" RUN_DIR="$RUN_DIR")
-  [ -n "$FNOS_CERT_DIRS" ] && proxy_env+=(FNOS_CERT_DIRS="$FNOS_CERT_DIRS")
-  start_one proxy env "${proxy_env[@]}" "${BIN}/crossdesk-fnos-proxy"
+  if [ "$CD_PLATFORM" = fnos ]; then
+    local proxy_env=(GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-server
+      SETTINGS_FILE="$SETTINGS" CONFIG_HTML_DIR="${SHARE}/server-config" WEB_DIR="${SHARE}/web-client"
+      CERT_DIR="$CERT_DIR" LOG_FILE="$LOG_FILE" CTL_CMD="$CTL_CMD" RUN_DIR="$RUN_DIR")
+    [ -n "$FNOS_CERT_DIRS" ] && proxy_env+=(FNOS_CERT_DIRS="$FNOS_CERT_DIRS")
+    start_one proxy env "${proxy_env[@]}" "${BIN}/crossdesk-fnos-proxy"
+  fi
 
-  # 配置未就绪时只起代理，让用户去配置页填写
+  # 配置未就绪时只起代理，让用户去配置页填写（通用 Linux 版什么都不起，用 crossdesk-server-ctl 配置）
   if ! check_ready; then
     set_state crossdesk_server skipped; set_state turnserver skipped
+    [ "$CD_PLATFORM" = linux ] && set_state proxy skipped
     return 0
+  fi
+  if [ "$CD_PLATFORM" = linux ]; then
+    if web_enabled; then
+      start_one proxy env PROXY_MODE=web WEB_LISTEN=":${CD_WEB_PORT}" SETTINGS_FILE="$SETTINGS" \
+        WEB_DIR="${SHARE}/web-client" CERT_DIR="$CERT_DIR" "${BIN}/crossdesk-fnos-proxy"
+    else
+      set_state proxy skipped
+    fi
   fi
   start_one crossdesk_server env CROSSDESK_LOG_DIR="$LOG_DIR" CROSSDESK_CERTS_DIR="$CERT_DIR" \
     CROSSDESK_DB_PATH="${DATA_DIR}/db/crossdesk-server.db" CROSSDESK_ADMIN_WEB_DIR="${SHARE}/admin-web" \
     EXTERNAL_IP="$CD_PUBLIC_HOST" COTURN_PUBLIC_HOST="$CD_PUBLIC_HOST" COTURN_PORT="$CD_TURN_PORT" \
     COTURN_AUTH_SECRET="$COTURN_AUTH_SECRET" ADMIN_USERNAME="$CD_ADMIN_USER" ADMIN_PASSWORD="$CD_ADMIN_PASS" \
-    CROSSDESK_GEOIP_LOOKUP=0 "${BIN}/crossdesk_server" "$CD_SIGNAL_PORT"
-  if [ "$CD_CERT_SOURCE" = fnos ] && [ -f "${CERT_DIR}/.fnos-from" ]; then
+    CROSSDESK_GEOIP_LOOKUP=0 "${NATIVE[@]}" "${BIN}/crossdesk_server" "$CD_SIGNAL_PORT"
+  if { [ "$CD_CERT_SOURCE" = fnos ] || [ "$CD_CERT_SOURCE" = file ]; } && [ -f "${CERT_DIR}/.ext-from" ]; then
     start_one certwatch "${CMD_DIR}/certwatch"
   fi
 
@@ -132,7 +148,7 @@ do_start() {
     --denied-peer-ip=192.168.0.0-192.168.255.255 --denied-peer-ip=169.254.0.0-169.254.255.255
     --denied-peer-ip=100.100.100.200)
   [ -n "$CD_INTERNAL_IP" ] && turn_args+=(--allowed-peer-ip="$CD_INTERNAL_IP")
-  start_one turnserver "${BIN}/turnserver" "${turn_args[@]}"
+  start_one turnserver "${NATIVE[@]}" "${BIN}/turnserver" "${turn_args[@]}"
 }
 
 do_stop() {
@@ -152,10 +168,14 @@ svc_state() {
   esac
 }
 
-# 返回 0：代理在跑，且没有 failed:*，其余服务要么在跑要么因配置未就绪被跳过
+# 返回 0：代理在跑（通用 Linux 版代理可以被跳过），且没有 failed:*，其余服务要么在跑要么因配置未就绪被跳过
 do_status() {
   local n s
-  [ "$(svc_state proxy)" = running ] || return 1
+  if [ "$CD_PLATFORM" = fnos ]; then
+    [ "$(svc_state proxy)" = running ] || return 1
+  else
+    case "$(svc_state proxy)" in running|skipped) ;; *) return 1 ;; esac
+  fi
   for n in crossdesk_server turnserver; do
     s="$(svc_state "$n")"
     case "$s" in running|skipped) ;; *) return 1 ;; esac
@@ -169,11 +189,39 @@ with_lock() {
   flock -w 60 9 || { log_msg "另一个操作正在进行"; echo "另一个操作正在进行" >&2; exit 1; }
 }
 
+any_failed() {
+  local n
+  for n in proxy crossdesk_server turnserver certwatch; do
+    case "$(cat "${RUN_DIR}/${n}.state" 2>/dev/null)" in failed:*) return 0 ;; esac
+  done
+  return 1
+}
+
+do_run() {
+  with_lock; do_start; exec 9>&-
+  local stop_req=0 sp=""
+  trap 'stop_req=1' TERM INT
+  while [ "$stop_req" = 0 ]; do
+    sleep 5 & sp=$!
+    wait "$sp" 2>/dev/null
+    [ "$stop_req" = 1 ] && break
+    # 正在 restart（certwatch 或用户触发）时不判断
+    if any_failed && ( exec 8> "${RUN_DIR}/cmd.lock"; flock -n 8 ); then
+      log_msg "有进程启动失败，退出以便 systemd 重启"
+      with_lock; do_stop; exit 1
+    fi
+  done
+  kill "$sp" 2>/dev/null   # 收到信号时 sleep 还在跑，别留下
+  with_lock; do_stop
+  exit 0
+}
+
 case "${1:-}" in
+  run)     do_run ;;
   start)   with_lock; do_start ;;
   stop)    with_lock; do_stop ;;
   restart) with_lock; do_stop; do_start ;;
   status)  do_status; exit $? ;;
-  *) echo "用法：$0 start|stop|restart|status"; exit 1 ;;
+  *) echo "用法：$0 start|stop|restart|status|run"; exit 1 ;;
 esac
 exit 0

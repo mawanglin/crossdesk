@@ -31,7 +31,7 @@ chmod +x "$TRIM_APPDEST/bin/$FA"/*
 touch "$V/certs/api.crossdesk.cn.key" "$V/certs/api.crossdesk.cn_bundle.crt"
 echo x > "$V/certs/api.crossdesk.cn.key"
 write_settings() {  # write_settings <公网地址>
-  printf 'CD_PUBLIC_HOST=%s\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=13478\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' "$1" > "$V/settings.env"
+  printf 'CD_PUBLIC_HOST=%s\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=23478\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' "$1" > "$V/settings.env"
 }
 write_settings 127.0.0.1
 echo "127.0.0.1 127.0.0.1" > "$V/certs/.selfsigned-for"   # 视为已为当前配置签发过，避免每次 start 重签
@@ -155,7 +155,7 @@ mkcert() {  # mkcert <时间戳目录> <CN>
 mkcert "$F/nas.example.com/100" old.example.com
 mkcert "$F/nas.example.com/200" new.example.com
 export FNOS_CERT_DIRS="$F" CERTWATCH_INTERVAL=1
-printf 'CD_PUBLIC_HOST=nas.example.com\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=13478\nCD_CERT_SOURCE=fnos\nCD_FNOS_CERT=nas.example.com\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' > "$V/settings.env"
+printf 'CD_PUBLIC_HOST=nas.example.com\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=23478\nCD_CERT_SOURCE=fnos\nCD_FNOS_CERT=nas.example.com\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' > "$V/settings.env"
 bash "$MAIN" start; sleep 1
 openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject | grep -q new.example.com || fail "应使用最新时间戳目录的证书"
 [ ! -f "$V/certs/.selfsigned-for" ] || fail "用飞牛证书后应清掉自签记录"
@@ -177,4 +177,76 @@ bash "$MAIN" start; sleep 1
 openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -ext subjectAltName | grep -q 'DNS:nas.example.com' || fail "应回退为自签证书"
 [ "$(state certwatch)" != running ] || fail "未用飞牛证书时不应起 certwatch"
 bash "$MAIN" stop; no_leftover || fail "残留进程（9）"
+
+echo "== 10. 证书文件（file）：复制指定证书，起 certwatch，证书文件更新后自动重启"
+mkcert "$T/le" file1.example.com
+printf 'CD_PUBLIC_HOST=nas.example.com\nCD_INTERNAL_IP=127.0.0.1\nCD_SIGNAL_PORT=19099\nCD_TURN_PORT=23478\nCD_CERT_SOURCE=file\nCD_CERT_FILE=%s\nCD_KEY_FILE=%s\nCOTURN_AUTH_SECRET=a\nCOTURN_STATELESS_NONCE_SECRET=b\n' "$T/le/fullchain.crt" "$T/le/private.key" > "$V/settings.env"
+bash "$MAIN" start; sleep 1
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject | grep -q file1.example.com || fail "应使用 CD_CERT_FILE 的证书"
+[ "$(state certwatch)" = running ] || fail "file 模式应起 certwatch"
+mkcert "$T/le" file2.example.com
+for i in $(seq 1 15); do
+  openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject 2>/dev/null | grep -q file2.example.com && break
+  sleep 1
+done
+openssl x509 -in "$V/certs/api.crossdesk.cn_bundle.crt" -noout -subject | grep -q file2.example.com || fail "证书文件更新后应自动换新"
+bash "$MAIN" stop; no_leftover || fail "残留进程（10）"
+unset CERTWATCH_INTERVAL
+
+echo "== 11. 通用 Linux 版：未配置时什么都不起；配置后 proxy 以 web 模式启动；CD_WEB_PORT=0 时跳过 proxy"
+export CD_PLATFORM=linux
+write_settings ""
+: > "$T/pids"
+bash "$MAIN" start; sleep 1
+[ "$(grep -c . "$T/pids")" = 0 ] || fail "Linux 版未配置时不应启动任何进程"
+bash "$MAIN" status || fail "Linux 版未配置时 status 应返回 0"
+bash "$MAIN" stop
+write_settings 127.0.0.1; echo "CD_WEB_PORT=19098" >> "$V/settings.env"
+echo "127.0.0.1 127.0.0.1" > "$V/certs/.selfsigned-for"
+bash "$MAIN" start; sleep 1
+[ "$(state proxy)" = running ] || fail "Linux 版配置后 proxy 应运行"
+[ "$(alive_fakes)" = 3 ] || fail "应有 3 个进程，实际 $(alive_fakes)"
+bash "$MAIN" stop; no_leftover || fail "残留进程（11a）"
+sed -i 's/^CD_WEB_PORT=.*/CD_WEB_PORT=0/' "$V/settings.env"
+: > "$T/pids"
+bash "$MAIN" start; sleep 1
+[ "$(state proxy)" = skipped ] || fail "CD_WEB_PORT=0 时 proxy 应为 skipped，实际 $(state proxy)"
+grep -q '^crossdesk-fnos-proxy ' "$T/pids" && fail "CD_WEB_PORT=0 时不应启动 proxy"
+bash "$MAIN" status || fail "proxy 跳过时 status 应返回 0"
+bash "$MAIN" stop; no_leftover || fail "残留进程（11b）"
+
+echo "== 12. 自带 glibc：存在 lib/<架构>/glibc/ld.so 时经它启动原生程序"
+mkdir -p "$TRIM_APPDEST/lib/$FA/glibc"
+printf '#!/bin/sh\necho "ldso $$ $3" >> "%s/ldso"\nshift 2\nexec "$@"\n' "$T" > "$TRIM_APPDEST/lib/$FA/glibc/ld.so"
+chmod +x "$TRIM_APPDEST/lib/$FA/glibc/ld.so"
+echo 999.0 > "$TRIM_APPDEST/lib/$FA/glibc/min-version"   # 系统 glibc 比它旧：要经 ld.so
+bash "$MAIN" start; sleep 1
+grep -q "bin/$FA/crossdesk_server" "$T/ldso" || fail "crossdesk_server 应经 ld.so 启动"
+grep -q "bin/$FA/turnserver" "$T/ldso" || fail "turnserver 应经 ld.so 启动"
+grep -q "crossdesk-fnos-proxy" "$T/ldso" && fail "Go 代理是静态程序，不应经 ld.so"
+bash "$MAIN" stop; no_leftover || fail "残留进程（12）"
+echo 2.0 > "$TRIM_APPDEST/lib/$FA/glibc/min-version"     # 系统 glibc 够新：直接运行
+: > "$T/ldso"
+bash "$MAIN" start; sleep 1
+[ -s "$T/ldso" ] && fail "系统 glibc 够新时不应经 ld.so"
+[ "$(state crossdesk_server)" = running ] || fail "直接运行时 crossdesk_server 应运行"
+bash "$MAIN" stop; no_leftover || fail "残留进程（12b）"
+rm -rf "$TRIM_APPDEST/lib"
+
+echo "== 13. run：前台运行，SIGTERM 后停掉全部进程并以 0 退出；进程彻底失败时以 1 退出"
+: > "$T/pids"
+bash "$MAIN" run & rp=$!
+sleep 2
+[ "$(alive_fakes)" = 2 ] || fail "run 后应有 2 个进程（proxy 已跳过），实际 $(alive_fakes)"
+kill -TERM "$rp"
+wait "$rp"; rc=$?
+[ "$rc" = 0 ] || fail "SIGTERM 后 run 应以 0 退出，实际 $rc"
+no_leftover || fail "run 退出后还有残留进程"
+FAKE_CRASH=1 bash "$MAIN" run & rp=$!
+for i in $(seq 1 30); do kill -0 "$rp" 2>/dev/null || break; sleep 1; done
+kill -0 "$rp" 2>/dev/null && { kill -TERM "$rp"; fail "进程失败后 run 应自行退出"; }
+wait "$rp"; rc=$?
+[ "$rc" = 1 ] || fail "进程失败时 run 应以 1 退出，实际 $rc"
+no_leftover || fail "run 失败退出后还有残留进程"
+unset CD_PLATFORM
 echo PASS

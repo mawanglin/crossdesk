@@ -1,0 +1,266 @@
+#!/bin/bash
+# CrossDesk Server for Linux — 管理命令
+# 复用 fpk 的 cmd/common.sh 和 cmd/main，路径映射：
+#   程序  /opt/crossdesk-server                 (CD_PREFIX)
+#   配置  /etc/crossdesk-server/settings.env    (CD_ETC)
+#   数据  /var/lib/crossdesk-server             (CD_VAR：证书、数据库、日志、运行状态)
+set -u
+
+CD_PREFIX="${CD_PREFIX:-/opt/crossdesk-server}"
+CD_ETC="${CD_ETC:-/etc/crossdesk-server}"
+CD_VAR="${CD_VAR:-/var/lib/crossdesk-server}"
+CD_USER="${CD_USER:-crossdesk}"
+SERVICE=crossdesk-server
+
+export TRIM_APPDEST="$CD_PREFIX" TRIM_PKGVAR="$CD_VAR" CD_SETTINGS_FILE="${CD_ETC}/settings.env" CD_PLATFORM=linux
+# shellcheck source=../crossdesk-server/cmd/common.sh
+. "${CD_PREFIX}/cmd/common.sh"
+MAIN="${CD_PREFIX}/cmd/main"
+PROXY="${BIN}/crossdesk-fnos-proxy"
+
+die() { echo "错误：$*" >&2; exit 1; }
+is_root() { [ "$(id -u)" = 0 ]; }
+has_systemd() { [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; }
+has_user() { id "$CD_USER" >/dev/null 2>&1; }
+
+# root 改完配置后把文件交还给服务用户
+fix_owner() {
+  if is_root && has_user; then
+    chown "${CD_USER}:${CD_USER}" "$CD_ETC" "$SETTINGS"
+    chown -R "${CD_USER}:${CD_USER}" "$CD_VAR"
+  fi
+}
+
+as_service_user() {
+  if is_root && has_user; then runuser -u "$CD_USER" -- "$@"; else "$@"; fi
+}
+
+need_write_access() {
+  if [ -e "$CD_ETC" ] && [ ! -w "$CD_ETC" ]; then
+    die "需要 root 权限：sudo $(basename "$0") $*"
+  fi
+}
+
+prompt() {
+  # prompt <变量名> <提示> [默认值] [secret]：变量已有值或不是终端时不问
+  local var="$1" text="$2" def="${3:-}" secret="${4:-}" val
+  [ -n "${!var:-}" ] && return 0
+  [ -t 0 ] || { printf -v "$var" '%s' "$def"; return 0; }
+  if [ -n "$secret" ]; then
+    read -r -s -p "${text}: " val; echo
+  else
+    read -r -p "${text}${def:+ [${def}]}: " val
+  fi
+  printf -v "$var" '%s' "${val:-$def}"
+}
+
+usage() {
+  cat <<EOF
+用法: $(basename "$0") <命令> [参数]
+
+初始化与配置
+  init [选项]            首次配置（缺少的项在终端里交互询问）
+    --public-host 域名或IP    客户端连接的地址（必填）
+    --internal-ip IP          本机网卡 IPv4（TURN 监听和中继用，默认取默认路由网卡）
+    --signal-port 端口(9099)  --turn-port 端口(3478)  --min-port 端口(50000)  --max-port 端口(60000)
+    --web-port 端口(9098)     Web 控制端 HTTPS 端口，0 表示不启用
+    --cert selfsigned|file    证书来源：自签（默认）或已有证书文件
+    --cert-file 路径 --key-file 路径   file 模式的证书（fullchain）和私钥，需对 ${CD_USER} 用户可读
+    --admin-user 用户名 --admin-pass 密码   管理后台账号（都留空则不启用管理后台）
+  set key=value ...      修改配置并重启服务，key 同上去掉 -- 并把 - 换成 _，如 signal_port=9443
+
+服务
+  start | stop | restart | status | enable | disable
+  run                    前台运行（systemd 调用）
+  logs [server|turn|web|app]   查看日志（默认 server）
+  info                   显示客户端填写的地址、管理后台、需开放的端口
+  ca                     输出自签根证书（客户端「自定义服务器」里粘贴）
+  version
+EOF
+}
+
+# 选项名 → 配置键
+opt_key() {
+  case "$1" in
+    public_host) echo CD_PUBLIC_HOST ;;   internal_ip) echo CD_INTERNAL_IP ;;
+    signal_port) echo CD_SIGNAL_PORT ;;   turn_port) echo CD_TURN_PORT ;;
+    min_port) echo CD_MIN_PORT ;;         max_port) echo CD_MAX_PORT ;;
+    web_port) echo CD_WEB_PORT ;;         cert) echo CD_CERT_SOURCE ;;
+    cert_file) echo CD_CERT_FILE ;;       key_file) echo CD_KEY_FILE ;;
+    admin_user) echo CD_ADMIN_USER ;;     admin_pass) echo CD_ADMIN_PASS ;;
+    *) return 1 ;;
+  esac
+}
+
+# 把 --key value / --key=value / key=value 解析到关联数组 OPTS
+declare -A OPTS=()
+parse_opts() {
+  local k v key
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --*=*) k="${1%%=*}"; v="${1#*=}"; shift ;;
+      --*)   k="$1"; [ $# -ge 2 ] || die "参数 $k 缺少值"; v="$2"; shift 2 ;;
+      *=*)   k="${1%%=*}"; v="${1#*=}"; shift ;;
+      *)     die "无法识别的参数：$1" ;;
+    esac
+    k="${k#--}"; k="${k//-/_}"
+    key="$(opt_key "$k")" || die "未知配置项：${k}"
+    OPTS[$key]="$v"
+  done
+}
+
+apply_opts() {
+  local args=() k
+  for k in "${!OPTS[@]}"; do args+=("${k}=${OPTS[$k]}"); done
+  [ ${#args[@]} -gt 0 ] || return 0
+  "$PROXY" set "$SETTINGS" "${args[@]}" || exit 1
+}
+
+# file 模式时确认服务用户读得到证书
+check_cert_readable() {
+  load_settings
+  [ "$CD_CERT_SOURCE" = file ] || return 0
+  local f
+  for f in "$CD_CERT_FILE" "$CD_KEY_FILE"; do
+    if ! as_service_user test -r "$f"; then
+      echo "警告：${CD_USER} 用户读不到 ${f}，服务会回退为自签证书。" >&2
+      echo "  certbot 的证书可以这样授权：setfacl -R -m u:${CD_USER}:rX /etc/letsencrypt/live /etc/letsencrypt/archive" >&2
+    fi
+  done
+}
+
+restart_if_active() {
+  if has_systemd && systemctl is-active --quiet "$SERVICE"; then
+    systemctl restart "$SERVICE" && echo "服务已重启"
+  elif ! has_systemd && as_service_user "$MAIN" status >/dev/null 2>&1; then
+    as_service_user "$MAIN" restart && echo "服务已重启"
+  fi
+}
+
+cmd_init() {
+  need_write_access init
+  parse_opts "$@"
+  mkdir -p "$CD_ETC" "$CD_VAR"
+  write_default_settings
+  load_settings
+  local v
+  v="${OPTS[CD_PUBLIC_HOST]:-}"; prompt v "公网地址（域名或 IP，客户端填这个）" "$CD_PUBLIC_HOST"; OPTS[CD_PUBLIC_HOST]="$v"
+  [ -n "${OPTS[CD_PUBLIC_HOST]}" ] || die "必须指定 --public-host"
+  v="${OPTS[CD_INTERNAL_IP]:-}"; prompt v "本机网卡 IPv4" "$CD_INTERNAL_IP"; OPTS[CD_INTERNAL_IP]="$v"
+  v="${OPTS[CD_CERT_SOURCE]:-}"; prompt v "证书来源（selfsigned 自签 / file 已有证书）" "$CD_CERT_SOURCE"; OPTS[CD_CERT_SOURCE]="$v"
+  if [ "${OPTS[CD_CERT_SOURCE]}" = file ]; then
+    v="${OPTS[CD_CERT_FILE]:-}"; prompt v "证书文件（fullchain）路径" "$CD_CERT_FILE"; OPTS[CD_CERT_FILE]="$v"
+    v="${OPTS[CD_KEY_FILE]:-}"; prompt v "私钥文件路径" "$CD_KEY_FILE"; OPTS[CD_KEY_FILE]="$v"
+  fi
+  if [ -z "${OPTS[CD_ADMIN_USER]+x}" ] && [ -t 0 ] && [ -z "$CD_ADMIN_USER" ]; then
+    v=""; prompt v "管理后台用户名（留空不启用）" ""
+    if [ -n "$v" ]; then
+      OPTS[CD_ADMIN_USER]="$v"
+      local p1 p2
+      read -r -s -p "管理后台密码: " p1; echo
+      read -r -s -p "再次输入密码: " p2; echo
+      [ "$p1" = "$p2" ] || die "两次输入的密码不一致"
+      OPTS[CD_ADMIN_PASS]="$p1"
+    fi
+  fi
+  apply_opts
+  fix_owner
+  echo "配置已保存到 ${SETTINGS}"
+  check_cert_readable
+  cmd_info
+  if has_systemd; then
+    echo
+    echo "启动服务：sudo systemctl enable --now ${SERVICE}"
+  fi
+}
+
+cmd_set() {
+  need_write_access set
+  [ $# -gt 0 ] || die "用法：set key=value ..."
+  [ -f "$SETTINGS" ] || die "尚未初始化，请先运行 init"
+  parse_opts "$@"
+  apply_opts
+  fix_owner
+  echo "配置已更新"
+  check_cert_readable
+  restart_if_active
+}
+
+cmd_info() {
+  load_settings
+  [ -n "$CD_PUBLIC_HOST" ] || die "尚未初始化，请先运行 init"
+  local hp; hp="$(hostport "$CD_PUBLIC_HOST")"
+  echo
+  echo "客户端「设置 → 自定义服务器」："
+  echo "  服务器地址 ${CD_PUBLIC_HOST}   端口 ${CD_SIGNAL_PORT}"
+  if [ "$CD_CERT_SOURCE" = selfsigned ] || [ ! -f "${CERT_DIR}/.ext-from" ]; then
+    echo "  使用自签证书：客户端需要粘贴根证书，运行 sudo $(basename "$0") ca 查看"
+  fi
+  if [ -n "$CD_ADMIN_USER" ]; then
+    echo "管理后台：https://${hp}:${CD_SIGNAL_PORT}/admin"
+  else
+    echo "管理后台：未启用（set admin_user=... admin_pass=... 启用）"
+  fi
+  web_enabled && echo "Web 控制端：https://${hp}:${CD_WEB_PORT}/"
+  echo
+  echo "需要对外开放（防火墙 / 安全组 / 路由器转发）："
+  echo "  TCP ${CD_SIGNAL_PORT}               信令、管理后台"
+  echo "  UDP+TCP ${CD_TURN_PORT}             STUN / TURN"
+  echo "  UDP ${CD_MIN_PORT}-${CD_MAX_PORT}       TURN 中继"
+  web_enabled && echo "  TCP ${CD_WEB_PORT}               Web 控制端"
+  return 0
+}
+
+hostport() { case "$1" in *:*) echo "[$1]" ;; *) echo "$1" ;; esac; }
+
+cmd_logs() {
+  local f
+  case "${1:-server}" in
+    server) f=crossdesk_server ;; turn) f=turnserver ;; web) f=proxy ;; app) f=app ;;
+    *) die "可选：server | turn | web | app" ;;
+  esac
+  tail -n 100 -F "${LOG_DIR}/${f}.log"
+}
+
+cmd_status() {
+  local n s rc=0
+  if has_systemd; then
+    systemctl status "$SERVICE" --no-pager --lines=0 || rc=$?
+  fi
+  for n in crossdesk_server turnserver proxy; do
+    s="$(cat "${RUN_DIR}/${n}.state" 2>/dev/null || echo stopped)"
+    [ "$n" = proxy ] && n="web(proxy)"
+    printf '  %-18s %s\n' "$n" "$s"
+  done
+  has_systemd && return "$rc"
+  as_service_user "$MAIN" status
+}
+
+svc() {
+  if has_systemd; then
+    systemctl "$1" "$SERVICE"
+  else
+    case "$1" in
+      start|stop|restart) as_service_user "$MAIN" "$1" ;;
+      *) die "未检测到 systemd，不支持 $1；可用 $(basename "$0") start 或 run" ;;
+    esac
+  fi
+}
+
+case "${1:-}" in
+  init)  shift; cmd_init "$@" ;;
+  set)   shift; cmd_set "$@" ;;
+  run)
+    [ -f "$SETTINGS" ] || die "尚未初始化，请先运行：sudo $(basename "$0") init"
+    exec "$MAIN" run ;;
+  start|stop|restart|enable|disable) svc "$1" ;;
+  status) cmd_status ;;
+  logs)  shift; cmd_logs "$@" ;;
+  info)  cmd_info ;;
+  ca)
+    [ -f "${CERT_DIR}/api.crossdesk.cn_root.crt" ] || die "还没有自签根证书（服务首次启动时生成）"
+    cat "${CERT_DIR}/api.crossdesk.cn_root.crt" ;;
+  version) cat "${CD_PREFIX}/VERSION" 2>/dev/null || echo unknown ;;
+  -h|--help|help|"") usage ;;
+  *) usage; exit 1 ;;
+esac

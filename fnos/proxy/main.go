@@ -1,9 +1,12 @@
 // crossdesk-fnos-proxy：飞牛网关和 crossdesk-server / crossdesk-desktop fpk 之间的代理。
 // 服务端环境变量：GATEWAY_SOCKET GATEWAY_PREFIX SETTINGS_FILE CONFIG_HTML_DIR WEB_DIR CERT_DIR LOG_FILE CTL_CMD RUN_DIR FNOS_CERT_DIRS（冒号分隔）
+// 通用 Linux 版 Web 控制端（PROXY_MODE=web）：WEB_LISTEN SETTINGS_FILE WEB_DIR CERT_DIR
+// 改配置：crossdesk-fnos-proxy set <settings.env> KEY=VALUE ...
 // 被控端（PROXY_MODE=desktop）：GATEWAY_SOCKET GATEWAY_PREFIX SETTINGS_FILE STATUS_HTML_DIR CONSOLE_LOG CA_DIR LOG_FILE CTL_CMD RUN_DIR
 package main
 
 import (
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -52,6 +55,21 @@ func serverHandler(prefix string) http.Handler {
 }
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "set" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "用法：crossdesk-fnos-proxy set <settings.env> KEY=VALUE ...")
+			os.Exit(2)
+		}
+		if err := runSet(os.Args[2], os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, "错误："+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Getenv("PROXY_MODE") == "web" {
+		serveWeb()
+		return
+	}
 	sock := mustEnv("GATEWAY_SOCKET")
 	prefix := mustEnv("GATEWAY_PREFIX")
 	var handler http.Handler
