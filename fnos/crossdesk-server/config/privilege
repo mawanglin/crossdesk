@@ -1,5 +1,6 @@
 {
   "defaults": { "run-as": "user" },
   "username": "cdsvc",
-  "groupname": "cdsvc"
+  "groupname": "cdsvc",
+  "join-groups": ["www-data"]
 }

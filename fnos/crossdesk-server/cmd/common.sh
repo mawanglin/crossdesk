@@ -24,7 +24,7 @@ RUN_DIR="${VAR}/run"
 LOG_FILE="${LOG_DIR}/app.log"
 APP_SOCK="${APP}/app.sock"
 # 飞牛证书目录（冒号分隔）。布局：<目录>/<证书名>/<时间戳>/{fullchain.crt,private.key,...}，
-# 文件属主 root:www-data、权限 0660；cdsvc 靠 install_callback 加的 ACL 读取。
+# 文件属主 root:www-data、权限 0660；cdsvc 通过 config/privilege 的 join-groups 加入 www-data 组来读取。
 FNOS_CERT_DIRS="${FNOS_CERT_DIRS:-/usr/trim/var/trim_connect/ssls}"
 
 log_msg() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null; }
@@ -148,29 +148,4 @@ fnos_cert_changed() {
   src="$(fnos_cert_src)" || return 1
   sig="$(fnos_cert_sig "${src%%$'\t'*}" "${src#*$'\t'}")" || return 1
   [ "$(cat "${CERT_DIR}/.fnos-from" 2>/dev/null)" != "$sig" ]
-}
-
-# 给运行用户加飞牛证书目录的只读 ACL（含默认 ACL，续期生成的新目录和文件自动继承）。root 执行。
-grant_fnos_cert_acl() {
-  command -v setfacl >/dev/null 2>&1 || return 0
-  local base u="${1:?}"
-  local IFS=:
-  for base in $FNOS_CERT_DIRS; do
-    [ -d "$base" ] || continue
-    setfacl -R -m "u:${u}:rX" "$base" 2>/dev/null
-    find "$base" -type d -exec setfacl -d -m "u:${u}:rX" {} + 2>/dev/null
-  done
-  return 0
-}
-
-revoke_fnos_cert_acl() {
-  command -v setfacl >/dev/null 2>&1 || return 0
-  local base u="${1:?}"
-  local IFS=:
-  for base in $FNOS_CERT_DIRS; do
-    [ -d "$base" ] || continue
-    setfacl -R -x "u:${u}" "$base" 2>/dev/null
-    find "$base" -type d -exec setfacl -d -x "u:${u}" {} + 2>/dev/null
-  done
-  return 0
 }
