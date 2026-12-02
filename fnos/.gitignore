@@ -6,3 +6,9 @@ crossdesk-server/app/share/
 crossdesk-server/*.fpk
 proxy/crossdesk-fnos-proxy
 crossdesk-server.fpk
+crossdesk-desktop/app/rootfs.tgz
+crossdesk-desktop/app/rootfs.id
+crossdesk-desktop/app/bin/
+crossdesk-desktop/app/share/
+crossdesk-desktop/*.fpk
+crossdesk-desktop.fpk

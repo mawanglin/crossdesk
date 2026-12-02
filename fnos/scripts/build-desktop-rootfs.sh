@@ -1,0 +1,74 @@
+#!/bin/bash
+# 生成被控端 rootfs 并打成 fnos/.build/desktop-<arch>/rootfs.tgz + rootfs.id。
+# 用法：build-desktop-rootfs.sh <amd64|arm64>
+# - 官方 DEB 固定版本和 sha256；DEB 依赖里没写、但 Slint 运行时 dlopen 的库（libxkbcommon-x11、mesa）显式装上。
+# - rootfs 放在 /var/tmp（overlay），ZFS 上 dpkg 会报 EXDEV。
+# - arm64 需要能运行 aarch64 程序的环境（原生 arm64 机器，或有 qemu binfmt 的机器）；本机没有，见任务 10。
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+set -euo pipefail
+ARCH="${1:?用法：build-desktop-rootfs.sh <amd64|arm64>}"
+CD_VER="v1.7.8-1-20261201"
+case "$ARCH" in
+  amd64) DEB_SHA=bcc14e74517aa5a3f2a7560d9ac67f00a9d8977d976306a42df7da4e0c258528 ;;
+  arm64) DEB_SHA=7d8f1918d49545be8e18ad34d2680ce3e5912195fc2dda7567fef2f63cc7a4ac ;;
+  *) die "不支持的架构：$ARCH" ;;
+esac
+DEB="crossdesk-virtual-desktop-xfce-linux-${ARCH}-${CD_VER}.deb"
+DEB_URL="https://github.com/kunkundi/crossdesk/releases/download/${CD_VER}/${DEB}"
+WORK="${DESKTOP_WORK:-/var/tmp/crossdesk-fnos/desktop-${ARCH}}"
+ROOTFS="${WORK}/rootfs"
+OUT="${BUILD_DIR}/desktop-${ARCH}"
+mkdir -p "${BUILD_DIR}/debs" "$OUT"
+
+if [ ! -f "${BUILD_DIR}/debs/${DEB}" ]; then
+  log "下载 ${DEB}"
+  curl -fsSL -o "${BUILD_DIR}/debs/${DEB}.part" "$DEB_URL"
+  mv "${BUILD_DIR}/debs/${DEB}.part" "${BUILD_DIR}/debs/${DEB}"
+fi
+echo "${DEB_SHA}  ${BUILD_DIR}/debs/${DEB}" | sha256sum -c - >/dev/null || die "${DEB} 校验失败"
+
+PACKAGES="ca-certificates,tzdata,locales,bubblewrap,bsdutils,procps,dbus,dbus-x11,xauth,xvfb,xfce4,xfce4-terminal,x11-xserver-utils"
+PACKAGES="${PACKAGES},fonts-noto-cjk,fcitx5,fcitx5-chinese-addons,libxkbcommon-x11-0,libxkbcommon0,libgl1-mesa-dri,libegl-mesa0,libglx-mesa0"
+
+if [ ! -f "${ROOTFS}/.built" ]; then
+  log "生成 rootfs（${ARCH}）：${ROOTFS}"
+  sudo rm -rf "$ROOTFS"; sudo mkdir -p "$WORK"
+  sudo cp "${BUILD_DIR}/debs/${DEB}" "${WORK}/crossdesk.deb"
+  sudo mmdebstrap --mode=root --variant=apt --arch="$ARCH" \
+    --aptopt='APT::Install-Recommends "false"' \
+    --include="$PACKAGES" \
+    --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+    --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-exclude=/usr/share/info/*' \
+    --customize-hook="copy-in ${WORK}/crossdesk.deb /tmp" \
+    --customize-hook='chroot "$1" sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/crossdesk.deb && rm -f /tmp/crossdesk.deb"' \
+    --customize-hook='chroot "$1" sh -c "printf \"zh_CN.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n\" > /etc/locale.gen && locale-gen"' \
+    bookworm "$ROOTFS" \
+    "deb http://deb.debian.org/debian bookworm main" \
+    "deb http://deb.debian.org/debian bookworm-updates main" \
+    "deb http://deb.debian.org/debian-security bookworm-security main"
+  sudo touch "${ROOTFS}/.built"
+fi
+
+log "整理 rootfs"
+sudo bash -e -o pipefail -c "
+  cd '${ROOTFS}'
+  mkdir -p home/cddesk mnt opt/fnos
+  for f in resolv.conf hosts timezone localtime passwd group machine-id; do rm -f etc/\$f; touch etc/\$f; done
+  rm -rf dev && mkdir dev
+  find . -xdev \\( -type b -o -type c -o -type p -o -type s \\) -delete
+  rm -rf var/cache/* var/lib/apt/lists/* var/log/*
+  find usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'zh_CN' ! -name 'zh_TW' ! -name 'en*' ! -name 'locale.alias' -exec rm -rf {} +
+  find . -xdev -perm /6000 -type f -exec chmod ug-s {} +
+  rm -f .built.tmp
+"
+sudo python3 "${FNOS_DIR}/scripts/tools/fix_links.py" "$ROOTFS"
+[ -x "${ROOTFS}/usr/bin/bwrap" ] || die "rootfs 里没有 bwrap"
+[ -x "${ROOTFS}/usr/lib/crossdesk/crossdesk-bin" ] || die "rootfs 里没有 crossdesk"
+
+log "打包 rootfs.tgz"
+sudo tar --numeric-owner --exclude=./.built -C "$ROOTFS" -czf "${OUT}/rootfs.tgz.part" .
+sudo chown "$(id -u):$(id -g)" "${OUT}/rootfs.tgz.part"
+mv "${OUT}/rootfs.tgz.part" "${OUT}/rootfs.tgz"
+echo "cd-${ARCH}-$(date -u +%Y%m%d%H%M%S)" > "${OUT}/rootfs.id"
+log "完成：${OUT}/rootfs.tgz（$(du -h --apparent-size "${OUT}/rootfs.tgz" | cut -f1)），id $(cat "${OUT}/rootfs.id")"
