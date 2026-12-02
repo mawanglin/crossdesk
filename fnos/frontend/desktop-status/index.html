@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrossDesk 远程桌面</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>CrossDesk 远程桌面</h1><span id="badge" class="badge">读取中…</span></header>
+  <main>
+    <section class="card">
+      <h2>连接这台 NAS</h2>
+      <p class="muted">在另一台设备的 CrossDesk 里输入下面的设备 ID 和密码。</p>
+      <div class="hint">
+        <div><span class="label">设备 ID</span><code id="cid">—</code></div>
+        <div><span class="label">密码</span><code id="cpwd">—</code></div>
+        <button id="copy" type="button" class="secondary">复制</button>
+      </div>
+      <p id="server-line" class="muted"></p>
+      <div class="links admin">
+        <button id="btn-random" type="button" class="secondary">随机生成新密码</button>
+        <input id="newpwd" maxlength="6" placeholder="6 位字母或数字" autocomplete="off">
+        <button id="btn-setpwd" type="button" class="secondary">设为固定密码</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>设置</h2>
+      <p id="admin-only" class="warn" hidden>需要飞牛管理员才能修改设置和查看密码。</p>
+      <form id="form">
+        <div class="row">
+          <label>服务器
+            <select id="CDD_SERVER"><option value="official">官方服务器</option><option value="custom">自建服务器</option></select>
+          </label>
+          <label>桌面分辨率<input id="CDD_SIZE" placeholder="1920x1080"></label>
+        </div>
+        <div class="row custom">
+          <label>服务器地址<input id="CDD_HOST" placeholder="例如 nas.example.com" autocomplete="off"></label>
+          <label>信令端口<input id="CDD_PORT" inputmode="numeric" placeholder="9099"></label>
+        </div>
+        <label class="custom">自签证书的根证书（自建服务器用自签证书时粘贴；留空不修改）
+          <textarea id="CDD_CA" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        </label>
+        <p id="ca-state" class="muted custom"></p>
+        <p class="muted">保存后桌面会重启，正在进行的远程连接会断开。</p>
+        <button type="submit">保存</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>运行</h2>
+      <div id="state" class="status"></div>
+      <div class="links admin">
+        <button id="btn-start" type="button" class="secondary">启动</button>
+        <button id="btn-stop" type="button" class="secondary">停止</button>
+        <button id="btn-restart" type="button" class="secondary">重启</button>
+      </div>
+      <details class="admin"><summary>最近日志</summary><pre id="log"></pre></details>
+    </section>
+  </main>
+  <div id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

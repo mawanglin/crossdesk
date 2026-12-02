@@ -33,8 +33,8 @@ form { display: grid; gap: 12px; }
 label { display: grid; gap: 4px; color: var(--muted); }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
-input, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
-input:disabled, select:disabled { opacity: .7; }
+input, select, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+input:disabled, select:disabled, textarea:disabled { opacity: .7; }
 button, .button { font: inherit; border: 0; border-radius: 6px; padding: 7px 16px; cursor: pointer; background: var(--accent); color: var(--accent-text); text-decoration: none; justify-self: start; }
 button.secondary, .button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button:disabled, .button.disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }
@@ -43,3 +43,5 @@ pre { max-height: 320px; overflow: auto; background: var(--bg); border: 1px soli
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.15); }
 #toast.ok { color: var(--ok); }
 #toast.bad { color: var(--bad); }
+[hidden] { display: none !important; }
+textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
