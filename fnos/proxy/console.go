@@ -8,10 +8,10 @@ import (
 // ConsoleStatus 是从 CrossDesk 无头控制台输出里解析出的最新状态。
 // 控制台在 LANG=zh_CN.UTF-8 下输出中文标签（localization_data.h 的 console_*）。
 type ConsoleStatus struct {
-	Known    bool   // 至少见过一次“状态:”行
-	Online   bool   // 状态: 在线
-	ID       string // 设备 ID，未分配为空
-	Password string // 连接密码（6 位字母数字），未分配为空
+	Known    bool   `json:"known"`    // 至少见过一次“状态:”行
+	Online   bool   `json:"online"`   // 状态: 在线
+	ID       string `json:"id"`       // 设备 ID，未分配为空
+	Password string `json:"password"` // 连接密码（6 位字母数字），未分配为空
 }
 
 var (
