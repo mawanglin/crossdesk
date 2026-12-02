@@ -31,7 +31,7 @@ type DesktopAPI struct {
 var (
 	desktopKeys  = []string{"CDD_SIZE", "CDD_SERVER", "CDD_HOST", "CDD_PORT"}
 	reSize       = regexp.MustCompile(`^([0-9]{3,4})x([0-9]{3,4})$`)
-	reDeskHost       = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	reDeskHost   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	errNoConsole = errors.New("桌面没有运行")
 )
 

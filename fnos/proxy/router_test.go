@@ -153,3 +153,16 @@ func TestAdminSlashMapsToUpstreamAdmin(t *testing.T) {
 		t.Fatalf("上游收到 %q，应为 /admin", got)
 	}
 }
+
+func TestAdminCookieDropsSecureAndScopesPath(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "cd_admin_session=abc; HttpOnly; Secure; SameSite=Strict; Path=/")
+		w.Write([]byte("ok"))
+	}))
+	defer up.Close()
+	rr := get(newTestRouter(t, up.URL), "/app/crossdesk-server/api/admin/login")
+	got := rr.Header().Get("Set-Cookie")
+	if got != "cd_admin_session=abc; HttpOnly; SameSite=Strict; Path=/app/crossdesk-server/" {
+		t.Fatalf("%q", got)
+	}
+}

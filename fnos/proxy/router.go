@@ -62,6 +62,12 @@ func (rt *Router) init() {
 			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
 				resp.Header.Set("Location", rt.Prefix+loc)
 			}
+			if cs := resp.Header.Values("Set-Cookie"); len(cs) > 0 {
+				resp.Header.Del("Set-Cookie")
+				for _, c := range cs {
+					resp.Header.Add("Set-Cookie", rewriteCookie(c, rt.Prefix))
+				}
+			}
 			return nil
 		}
 		rt.proxy = rp
@@ -154,4 +160,25 @@ func (n noListFS) Open(name string) (http.File, error) {
 		idx.Close()
 	}
 	return f, nil
+}
+
+// rewriteCookie 改写上游管理后台的会话 Cookie：
+//   - 去掉 Secure：飞牛网页常用 http://<NAS>:5666 打开，浏览器会丢弃 Secure Cookie，导致登录后立刻又回到登录页；
+//     HttpOnly、SameSite=Strict 保留，前面还有飞牛网关的登录校验。
+//   - Path=/ 收窄到网关前缀，不把会话发给同源的其他飞牛应用。
+func rewriteCookie(c, prefix string) string {
+	parts := strings.Split(c, ";")
+	out := parts[:1]
+	for _, p := range parts[1:] {
+		a := strings.TrimSpace(p)
+		switch {
+		case strings.EqualFold(a, "Secure"):
+			continue
+		case strings.EqualFold(a, "Path=/"):
+			out = append(out, " Path="+prefix+"/")
+		default:
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ";")
 }
