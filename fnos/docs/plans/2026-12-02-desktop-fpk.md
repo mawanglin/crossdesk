@@ -540,7 +540,7 @@ type DesktopAPI struct {
 var (
 	desktopKeys  = []string{"CDD_SIZE", "CDD_SERVER", "CDD_HOST", "CDD_PORT"}
 	reSize       = regexp.MustCompile(`^([0-9]{3,4})x([0-9]{3,4})$`)
-	reHost       = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	reDeskHost       = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	errNoConsole = errors.New("桌面没有运行")
 )
 
@@ -579,7 +579,7 @@ func ValidateDesktop(upd, cur map[string]string) error {
 	switch m["CDD_SERVER"] {
 	case "official":
 	case "custom":
-		if !reHost.MatchString(m["CDD_HOST"]) {
+		if !reDeskHost.MatchString(m["CDD_HOST"]) {
 			return errors.New("请填写服务器地址（域名或 IP）")
 		}
 		if p, err := strconv.Atoi(m["CDD_PORT"]); err != nil || p < 1 || p > 65535 {
@@ -588,7 +588,7 @@ func ValidateDesktop(upd, cur map[string]string) error {
 	default:
 		return errors.New("服务器只能选 official 或 custom")
 	}
-	if m["CDD_HOST"] != "" && !reHost.MatchString(m["CDD_HOST"]) {
+	if m["CDD_HOST"] != "" && !reDeskHost.MatchString(m["CDD_HOST"]) {
 		return errors.New("服务器地址不合法")
 	}
 	if ca, ok := upd["CDD_CA"]; ok && ca != "" {

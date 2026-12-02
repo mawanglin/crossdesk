@@ -24,11 +24,11 @@ type Controller interface {
 
 // ShellCtl 调用 cmd/main，读取 run/<名字>.state。
 // LogFile 非空时，cmd/main 的 stdout/stderr 追加写入该文件（应用日志）。
-type ShellCtl struct{ CtlCmd, RunDir, LogFile string }
+type ShellCtl struct {
+	CtlCmd, RunDir, LogFile string
+	Names                   []string // 要报告状态的服务名；为空时用服务端的 crossdesk_server、turnserver
+}
 
-// Run 用独立会话（Setsid）启动 cmd/main，使它不在代理的进程组里，
-// 不会被 stop 一起杀掉；stdin 接到 /dev/null，stdout/stderr 追加到 LogFile
-// （LogFile 为空或打开失败时接到 /dev/null），启动后不等待。
 func (s ShellCtl) Run(action string) error {
 	cmd := exec.Command(s.CtlCmd, action)
 	cmd.Env = os.Environ()
@@ -61,8 +61,12 @@ func (s ShellCtl) Run(action string) error {
 }
 
 func (s ShellCtl) Status() map[string]string {
+	names := s.Names
+	if len(names) == 0 {
+		names = []string{"crossdesk_server", "turnserver"}
+	}
 	out := map[string]string{}
-	for _, n := range []string{"crossdesk_server", "turnserver"} {
+	for _, n := range names {
 		b, err := os.ReadFile(filepath.Join(s.RunDir, n+".state"))
 		if err != nil {
 			out[n] = "stopped"
