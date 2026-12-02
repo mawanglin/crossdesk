@@ -1,0 +1,13 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "switch",
+        "field": "cdd_delete_data",
+        "label": "同时删除桌面主目录、设置和设备身份（不可恢复；关闭则保留，重装后设备 ID 不变）",
+        "initValue": "false"
+      }
+    ]
+  }
+]

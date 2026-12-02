@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "crossdesk-desktop.main": {
+      "title": "CrossDesk 远程桌面",
+      "icon": "images/cdd1_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/crossdesk-desktop",
+      "gatewaySocket": "app.sock",
+      "url": "/app/crossdesk-desktop",
+      "allUsers": true,
+      "control": { "accessPerm": "readonly" }
+    }
+  }
+}
