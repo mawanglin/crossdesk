@@ -98,6 +98,7 @@ $("form").addEventListener("submit", async (e) => {
 
 for (const a of ["start", "stop", "restart"]) {
   $("btn-" + a).addEventListener("click", async () => {
+    if (a === "stop" && !confirm("停止后本配置页也会关闭，之后需要在飞牛应用中心里重新启动本应用。确定停止？")) return;
     try { toast((await post("api/action", { action: a })).ok || "已提交"); setTimeout(load, 3000); }
     catch (err) { toast(err.message, true); }
   });
