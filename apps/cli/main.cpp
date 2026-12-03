@@ -1029,13 +1029,13 @@ int Bridge(int fd, SessionOptions options, int password_fd) {
   return interrupted ? 130 : 0;
 }
 const char *help = R"(crossdesk-cli <9-digit-device-id> [--renderer auto|ansi|kitty|sixel] [--fps 1..30]
-               [--display 0..63] [--control] [--server host] [--port 9099]
+               [--display 0..63] [--control] [--server host] [--port 9099] [--token cdt_…]
                [--quality low|balanced|high|ultra] [--ansi-detail quadrant|half] [--zoom 1..32|native]
                [--cell-aspect auto|0.2..2]
 crossdesk-cli view <9-digit-device-id> [options] (compatibility alias)
 crossdesk-cli doctor [--json]
-crossdesk-cli bridge --stdio [--password-fd 3] [--server host] [--port 9099]
-crossdesk-cli agent --stdio [--password-fd 3] [--video-ws] [--server host] [--port 9099]
+crossdesk-cli bridge --stdio [--password-fd 3] [--server host] [--port 9099] [--token cdt_…]
+crossdesk-cli agent --stdio [--password-fd 3] [--video-ws] [--server host] [--port 9099] [--token cdt_…]
 
 Connect by device ID: read-only and silent by default; hidden password prompt on the local terminal.
 Read-only: c enables control; q or Ctrl+C quits; ? shows local commands.
@@ -1057,6 +1057,7 @@ Preview requests above 15 use the negotiated interactive 30 FPS stream; lower re
 bridge: private NDJSON v1, default 8 FPS, credentials on a separate inherited descriptor.
 agent: crossdesk-automation/1, structured actions and PNG screenshots; no terminal required.
 No IP direct connection, audio playback, clipboard or file transfer support.
+--token 也可以用环境变量 CROSSDESK_TOKEN 传，避免出现在进程列表里。
 )";
 } // namespace
 int main(int argc, char **argv) {
@@ -1110,6 +1111,7 @@ int main(int argc, char **argv) {
       i = 1;
     }
     SessionOptions options;
+    options.access_token = Env("CROSSDESK_TOKEN");
     std::string renderer = "auto", device;
     AnsiDetail detail = AnsiDetail::Quadrant;
     double zoom = 1, cell_aspect = 0;
@@ -1148,6 +1150,8 @@ int main(int argc, char **argv) {
           options.host = value;
         else if (a == "--port")
           options.port = number(value, 1, 65535);
+        else if (a == "--token")
+          options.access_token = value;
         else if (a == "--log-dir" && command == "agent")
           options.log_directory = value;
         else if (a == "--fps" && command == "view") {
@@ -1180,6 +1184,11 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("unsupported option");
       }
     }
+    if (options.access_token.size() > 127 ||
+        options.access_token.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") !=
+            std::string::npos)
+      throw std::invalid_argument("访问令牌格式无效");
     if (renderer != "auto" && renderer != "ansi" && renderer != "kitty" &&
         renderer != "sixel")
       throw std::invalid_argument("unknown renderer");
@@ -1217,6 +1226,8 @@ int main(int argc, char **argv) {
         std::string msg = "crossdesk-cli: " + SafeText(e.what()) + "\r\n";
         if (std::string(e.what()) == "connection_lost")
           msg += "The remote connection was lost after connecting.\r\n";
+        if (std::string(e.what()) == "access_token_rejected")
+          msg += "The server rejected the access token (invalid, revoked or missing)\r\n";
         msg += "Diagnostics: " + SafeText(options.log_directory) + "\r\n";
         Write(output.value, msg.data(), msg.size());
       }

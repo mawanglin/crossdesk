@@ -166,6 +166,7 @@ const messages: Record<string, string> = {
   cli_identity_not_supported: "信令服务器需要支持 CLI 身份注册，请更新服务器。",
   join_request_failed: "发送设备连接请求失败，请检查信令连接。",
   incorrect_password: "访问密码错误，请重新输入。",
+  access_token_rejected: "服务器拒绝了访问令牌（无效、已吊销或缺失）",
   device_not_found: "设备 ID 无效或已过期，请确认设备 ID。",
   device_offline_or_unavailable: "远端设备暂不可连接，请检查被控端的在线状态。",
   connection_timeout: "等待远端连接超时，请检查被控端和网络状态。",

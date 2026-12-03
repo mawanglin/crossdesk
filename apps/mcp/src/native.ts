@@ -109,7 +109,7 @@ export class NativeClient {
   private closed = false;
   private exited = false;
   private closing?: Promise<void>;
-  constructor(binary: string, server: string, port: number, logs: string,
+  constructor(binary: string, server: string, port: number, logs: string, token: string,
     readonly videoOptions: VideoOptions = { decode_path: "browser", decoder: "auto" }) {
     this.child = spawn(
       binary,
@@ -130,7 +130,7 @@ export class NativeClient {
         stdio: ["pipe", "pipe", "ignore", "pipe"],
         shell: false,
         windowsHide: true,
-        env: nativeEnvironment(),
+        env: { ...nativeEnvironment(), ...(token ? { CROSSDESK_TOKEN: token } : {}) },
       },
     );
     this.child.stdout!.on("data", (part: Buffer) => this.receive(part));

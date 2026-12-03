@@ -14,6 +14,7 @@ import { createServer } from "./server.js";
 import { TerminalPanel } from "./terminal.js";
 import { terminalView } from "./terminal-view.js";
 import {
+  accessToken,
   panel,
   browserLaunch,
   parse,
@@ -66,6 +67,15 @@ async function setup(store: DeviceStore, view?: string) {
     const port =
       previous?.port ??
       Number((await question(`端口 [${config.port}]：`)) || config.port);
+    let token: string;
+    hidden = true;
+    process.stdout.write("访问令牌（自托管服务器需要，没有就直接回车）：");
+    try {
+      token = parse(accessToken, await rl.question("")) ?? "";
+    } finally {
+      hidden = false;
+      process.stdout.write("\n");
+    }
     const permission = await question(
       "允许未来自动连接？[n / observe / control]：",
     );
@@ -95,6 +105,7 @@ async function setup(store: DeviceStore, view?: string) {
       device_id: device,
       server,
       port,
+      token,
       ...(permission === "observe" || permission === "control"
         ? { authorization: permission }
         : {}),
@@ -229,6 +240,9 @@ async function main() {
 }
 main().catch((error) => {
   const result = failure(error);
-  process.stderr.write(`crossdesk-mcp: ${result.code}${result.reason ? ` (${result.reason})` : ""}\n`);
+  const reason = result.reason === "access_token_rejected"
+    ? "服务器拒绝了访问令牌（无效、已吊销或缺失）"
+    : result.reason;
+  process.stderr.write(`crossdesk-mcp: ${result.code}${reason ? ` (${reason})` : ""}\n`);
   process.exitCode = 1;
 });

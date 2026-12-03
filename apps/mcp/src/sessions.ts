@@ -25,6 +25,7 @@ const connectionErrors = new Map<string, string>([
   ["signaling_login_failed", "CONNECTION_FAILED"],
   ["signaling_disconnected", "CONNECTION_FAILED"],
   ["tls_certificate_error", "CONNECTION_FAILED"],
+  ["access_token_rejected", "CONNECTION_FAILED"],
   ["cli_identity_not_supported", "CONNECTION_FAILED"],
   ["join_request_failed", "CONNECTION_FAILED"],
   ["device_not_found", "CONNECTION_FAILED"],
@@ -356,7 +357,7 @@ export class Sessions {
         s.status = { ...s.status, state: "failed", control: false, recovery_error: failure(error) };
         if (signal.aborted || this.closing || !s.recoveryEnabled ||
             ["AUTH_REQUIRED", "AUTH_FAILED", "DEVICE_ALIAS_CONFLICT", "CANCELLED"].includes(failure(error).code) ||
-            failure(error).reason === "tls_certificate_error") break;
+            ["tls_certificate_error", "access_token_rejected"].includes(failure(error).reason)) break;
       }
     }
     s.recoveryEnabled = false;
@@ -544,6 +545,7 @@ export class Sessions {
         d.server,
         d.port,
         logs,
+        d.token ?? "",
         this.videoOptions ?? (await this.store.config()).video,
       );
       const s: Session = session = {

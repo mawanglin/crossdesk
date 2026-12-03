@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import {
+  accessToken,
   alias,
   host,
   mode,
@@ -29,6 +30,7 @@ const deviceSchema = z.strictObject({
   device_id: z.string().regex(/^\d{9}$/),
   server: host,
   port: z.int().min(1).max(65535),
+  token: accessToken,
   authorization: mode.optional(),
   credential: z.enum(["keyring", "environment"]).optional(),
   environment_variable: z
@@ -140,6 +142,8 @@ export class DeviceStore {
         if (!previous) throw new Failure("SAVE_DEVICE_REQUIRED");
         d = { ...previous };
       }
+      if (d.token === undefined && previous?.token !== undefined)
+        d.token = previous.token;
       if (password !== undefined) {
         d.credential = "keyring";
         delete d.environment_variable;

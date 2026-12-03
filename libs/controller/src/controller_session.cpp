@@ -87,6 +87,8 @@ MiniRtcParams ControllerSession::Parameters() {
   MiniRtcParams p{};
   std::snprintf(p.signal_server_ip, sizeof(p.signal_server_ip), "%s",
                 options_.host.c_str());
+  std::snprintf(p.access_token, sizeof(p.access_token), "%s",
+                options_.access_token.c_str());
   std::snprintf(p.log_path, sizeof(p.log_path), "%s",
                 options_.log_directory.c_str());
   p.signal_server_port = options_.port;
@@ -200,6 +202,10 @@ void ControllerSession::Tick() {
       WriteControllerDiagnostic("Signal status: " + std::to_string(e.code));
       if (e.code == MiniRtcSignalTlsCertError) {
         Fail("tls_certificate_error");
+        break;
+      }
+      if (e.code == MiniRtcSignalUnauthorized) {
+        Fail("access_token_rejected");
         break;
       }
       if (e.code == MiniRtcSignalFailed) {
