@@ -18,11 +18,17 @@ MAIN="$PKG/cmd/main"
 FA="$(uname -m)"
 V="$TRIM_PKGVAR"
 mkdir -p "$TRIM_APPDEST/bin/$FA" "$TRIM_APPDEST/share" "$V/certs"
-# 假程序：记下自己的名字和 pid（exec 后 pid 不变），忽略所有参数
+# 假程序：记录名字和 pid（exec 后 pid 不变），并捕获测试所需的环境和参数
 for b in crossdesk_server crossdesk-fnos-proxy turnserver; do
   {
     echo '#!/bin/sh'
     [ "$b" = turnserver ] && echo '[ "${FAKE_CRASH:-0}" = 1 ] && exit 3'
+    case "$b" in
+      crossdesk_server)
+        printf 'env > "%s/server.env"\n' "$T" ;;
+      turnserver)
+        printf 'printf "%%s\\n" "$@" > "%s/turnserver.args"\n' "$T" ;;
+    esac
     echo "echo \"$b \$\$\" >> \"$T/pids\""
     echo 'exec sleep 1000'
   } > "$TRIM_APPDEST/bin/$FA/$b"
@@ -249,4 +255,42 @@ wait "$rp"; rc=$?
 [ "$rc" = 1 ] || fail "进程失败时 run 应以 1 退出，实际 $rc"
 no_leftover || fail "run 失败退出后还有残留进程"
 unset CD_PLATFORM
+
+echo "== 14. 旧配置启动：补齐内部密钥，传入默认环境变量和中继配额"
+write_settings 127.0.0.1
+chmod 600 "$V/settings.env"
+rm -f "$T/server.env" "$T/turnserver.args"
+bash "$MAIN" start || fail "旧配置 start 返回非 0"
+sleep 1
+[ "$(grep -c '^CD_INTERNAL_KEY=' "$V/settings.env")" = 1 ] || fail "应补写一行内部密钥"
+grep -Eq '^CD_INTERNAL_KEY=[0-9a-fA-F]{64}$' "$V/settings.env" || fail "内部密钥应为 64 位十六进制"
+[ "$(stat -c %a "$V/settings.env")" = 600 ] || fail "配置文件权限应保持 600"
+internal_key="$(sed -n 's/^CD_INTERNAL_KEY=//p' "$V/settings.env")"
+for entry in CROSSDESK_ALLOW_TOKENLESS=0 "CROSSDESK_INTERNAL_KEY=$internal_key" \
+  CROSSDESK_MAX_CONNECTIONS=500 CROSSDESK_HANDSHAKE_SOURCE_PER_MINUTE=60 COTURN_CREDENTIAL_TTL_SECONDS=600; do
+  grep -Fxq -- "$entry" "$T/server.env" || fail "信令服务环境变量 ${entry%%=*} 不符合预期"
+done
+grep -Fxq -- '--user-quota=10' "$T/turnserver.args" || fail "每份中继凭据默认配额应为 10"
+grep -Fxq -- '--total-quota=200' "$T/turnserver.args" || fail "中继默认总配额应为 200"
+grep -Eq '^--(max-bps|bps-capacity)(=|$)' "$T/turnserver.args" && fail "默认不应传中继带宽上限"
+bash "$MAIN" stop; no_leftover || fail "残留进程（14）"
+
+echo "== 15. 通用 Linux 版：应用中继带宽上限并允许无令牌连接"
+export CD_PLATFORM=linux
+write_settings 127.0.0.1
+cat >> "$V/settings.env" <<'EOT'
+CD_TURN_SESSION_MBPS=8
+CD_TURN_TOTAL_MBPS=100
+CD_TURN_DEVICE_QUOTA=0
+CD_ALLOW_TOKENLESS=1
+EOT
+rm -f "$T/server.env" "$T/turnserver.args"
+bash "$MAIN" start || fail "限流配置 start 返回非 0"
+sleep 1
+grep -Fxq -- '--max-bps=1000000' "$T/turnserver.args" || fail "单会话带宽应为 1000000 字节/秒"
+grep -Fxq -- '--bps-capacity=12500000' "$T/turnserver.args" || fail "总带宽应为 12500000 字节/秒"
+grep -Eq '^--user-quota(=|$)' "$T/turnserver.args" && fail "每份中继凭据配额为 0 时不应传参"
+grep -Fxq 'CROSSDESK_ALLOW_TOKENLESS=1' "$T/server.env" || fail "信令服务应允许无令牌连接"
+bash "$MAIN" stop; no_leftover || fail "残留进程（15）"
+
 echo PASS

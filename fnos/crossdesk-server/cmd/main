@@ -90,6 +90,9 @@ do_start() {
   mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_DIR/db" "$CERT_DIR"
   rm -f "${RUN_DIR}/stopping"
   load_settings
+  ensure_internal_key
+  # 把文件描述符软上限提到硬上限。上游按软上限估算可接入的连接数，1024 会把连接数压到 700 多。
+  ulimit -n "$(ulimit -H -n)" 2>/dev/null || true
   prepare_certs
   if [ "$CD_PLATFORM" = fnos ]; then
     local proxy_env=(GATEWAY_SOCKET="$APP_SOCK" GATEWAY_PREFIX=/app/crossdesk-server
@@ -117,6 +120,9 @@ do_start() {
     CROSSDESK_DB_PATH="${DATA_DIR}/db/crossdesk-server.db" CROSSDESK_ADMIN_WEB_DIR="${SHARE}/admin-web" \
     EXTERNAL_IP="$CD_PUBLIC_HOST" COTURN_PUBLIC_HOST="$CD_PUBLIC_HOST" COTURN_PORT="$CD_TURN_PORT" \
     COTURN_AUTH_SECRET="$COTURN_AUTH_SECRET" ADMIN_USERNAME="$CD_ADMIN_USER" ADMIN_PASSWORD="$CD_ADMIN_PASS" \
+    CROSSDESK_ALLOW_TOKENLESS="$CD_ALLOW_TOKENLESS" CROSSDESK_INTERNAL_KEY="$CD_INTERNAL_KEY" \
+    CROSSDESK_MAX_CONNECTIONS="$CD_MAX_CONNECTIONS" CROSSDESK_HANDSHAKE_SOURCE_PER_MINUTE="$CD_CONN_PER_IP_PER_MIN" \
+    COTURN_CREDENTIAL_TTL_SECONDS=600 \
     CROSSDESK_GEOIP_LOOKUP=0 "${NATIVE[@]}" "${BIN}/crossdesk_server" "$CD_SIGNAL_PORT"
   if { [ "$CD_CERT_SOURCE" = fnos ] || [ "$CD_CERT_SOURCE" = file ]; } && [ -f "${CERT_DIR}/.ext-from" ]; then
     start_one certwatch "${CMD_DIR}/certwatch"
@@ -146,6 +152,11 @@ do_start() {
     --denied-peer-ip=192.168.0.0-192.168.255.255 --denied-peer-ip=169.254.0.0-169.254.255.255
     --denied-peer-ip=100.100.100.200)
   [ -n "$CD_INTERNAL_IP" ] && turn_args+=(--allowed-peer-ip="$CD_INTERNAL_IP")
+  # 带宽从 Mbps 换算成字节/秒（乘以 125000）。限流项为 0 时不传对应参数。
+  [ "$CD_TURN_SESSION_MBPS" != 0 ] && turn_args+=(--max-bps="$((CD_TURN_SESSION_MBPS * 125000))")
+  [ "$CD_TURN_TOTAL_MBPS" != 0 ] && turn_args+=(--bps-capacity="$((CD_TURN_TOTAL_MBPS * 125000))")
+  [ "$CD_TURN_DEVICE_QUOTA" != 0 ] && turn_args+=(--user-quota="$CD_TURN_DEVICE_QUOTA")
+  [ "$CD_TURN_TOTAL_QUOTA" != 0 ] && turn_args+=(--total-quota="$CD_TURN_TOTAL_QUOTA")
   start_one turnserver "${NATIVE[@]}" "${BIN}/turnserver" "${turn_args[@]}"
 }
 
