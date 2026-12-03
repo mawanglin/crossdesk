@@ -209,6 +209,401 @@ index 0000000..b166931
 +};
 +
 +#endif
+diff --git a/src/access/access_token_store.cpp b/src/access/access_token_store.cpp
+new file mode 100644
+index 0000000..3f1fb8b
+--- /dev/null
++++ b/src/access/access_token_store.cpp
+@@ -0,0 +1,293 @@
++// src/access/access_token_store.cpp
++#include "access_token_store.h"
++
++#include <openssl/crypto.h>
++#include <openssl/evp.h>
++#include <openssl/rand.h>
++#include <openssl/sha.h>
++#include <sqlite3.h>
++
++#include <chrono>
++#include <cstdio>
++
++namespace {
++int64_t UnixNow() {
++  return std::chrono::duration_cast<std::chrono::seconds>(
++             std::chrono::system_clock::now().time_since_epoch()).count();
++}
++std::string Sha256Hex(const std::string& s) {
++  unsigned char d[SHA256_DIGEST_LENGTH];
++  SHA256(reinterpret_cast<const unsigned char*>(s.data()), s.size(), d);
++  static const char* hex = "0123456789abcdef";
++  std::string out;
++  for (unsigned char c : d) { out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]); }
++  return out;
++}
++struct Stmt {
++  sqlite3_stmt* s = nullptr;
++  Stmt(sqlite3* db, const char* sql) {
++    if (sqlite3_prepare_v2(db, sql, -1, &s, nullptr) != SQLITE_OK)
++      throw std::runtime_error(std::string("sqlite prepare: ") + sqlite3_errmsg(db));
++  }
++  ~Stmt() { sqlite3_finalize(s); }
++  Stmt& Bind(int i, int64_t v) { sqlite3_bind_int64(s, i, v); return *this; }
++  Stmt& Bind(int i, const std::string& v) { sqlite3_bind_text(s, i, v.c_str(), -1, SQLITE_TRANSIENT); return *this; }
++  bool Step() {
++    int rc = sqlite3_step(s);
++    if (rc == SQLITE_ROW) return true;
++    if (rc == SQLITE_DONE) return false;
++    throw std::runtime_error(std::string("sqlite step: ") + sqlite3_errmsg(sqlite3_db_handle(s)));
++  }
++  int64_t Int(int i) { return sqlite3_column_int64(s, i); }
++  std::string Text(int i) { auto p = sqlite3_column_text(s, i); return p ? reinterpret_cast<const char*>(p) : ""; }
++};
++const AccessTokenError kNotFound(404, "not_found", "令牌不存在");
++}  // namespace
++
++AccessTokenStore::AccessTokenStore(const std::string& db_path, Now now)
++    : now_(now ? std::move(now) : Now(UnixNow)) {
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  if (sqlite3_open_v2(db_path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
++    throw std::runtime_error("open access token db failed");
++  sqlite3_busy_timeout(db_, 1000);
++  Exec("PRAGMA journal_mode=WAL;");
++  Exec("CREATE TABLE IF NOT EXISTS access_tokens ("
++       "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, token TEXT NOT NULL, "
++       "token_sha256 TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, "
++       "last_used_at INTEGER NOT NULL DEFAULT 0, last_used_ip TEXT NOT NULL DEFAULT '', "
++       "revoked_at INTEGER NOT NULL DEFAULT 0);");
++  Exec("CREATE TABLE IF NOT EXISTS access_token_devices ("
++       "token_id INTEGER NOT NULL, device_id TEXT NOT NULL, first_seen_at INTEGER NOT NULL, "
++       "last_seen_at INTEGER NOT NULL, PRIMARY KEY (token_id, device_id));");
++  LoadCache();
++}
++
++AccessTokenStore::~AccessTokenStore() {
++  try { Flush(true); } catch (...) {}
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  sqlite3_close(db_);
++}
++
++void AccessTokenStore::Exec(const char* sql) {
++  char* err = nullptr;
++  if (sqlite3_exec(db_, sql, nullptr, nullptr, &err) != SQLITE_OK) {
++    std::string m = err ? err : "unknown";
++    sqlite3_free(err);
++    throw std::runtime_error("sqlite: " + m);
++  }
++}
++
++void AccessTokenStore::LoadCache() {
++  decltype(by_hash_) by_hash;
++  decltype(labels_) labels;
++  {
++    Stmt q(db_, "SELECT id, name, token, token_sha256, revoked_at FROM access_tokens");
++    while (q.Step()) {
++      const uint64_t id = static_cast<uint64_t>(q.Int(0));
++      labels[id] = q.Text(1) + "(" + Mask(q.Text(2)) + ")";
++      if (q.Int(4) == 0) by_hash[q.Text(3)] = {id, q.Text(2), q.Text(1)};
++    }
++  }
++  std::lock_guard<std::mutex> lock(mutex_);
++  by_hash_.swap(by_hash);
++  labels_.swap(labels);
++}
++
++std::string AccessTokenStore::Generate() {
++  unsigned char raw[32];
++  if (RAND_bytes(raw, sizeof raw) != 1) throw std::runtime_error("RAND_bytes failed");
++  unsigned char b64[48];
++  const int n = EVP_EncodeBlock(b64, raw, sizeof raw);  // 44 字符，末尾一个 '='
++  std::string s(reinterpret_cast<char*>(b64), static_cast<size_t>(n));
++  while (!s.empty() && s.back() == '=') s.pop_back();
++  for (auto& c : s) { if (c == '+') c = '-'; else if (c == '/') c = '_'; }
++  return "cdt_" + s;
++}
++
++std::string AccessTokenStore::Mask(const std::string& token) {
++  return token.substr(0, 8) + "…";
++}
++
++bool AccessTokenStore::ValidName(const std::string& name) {
++  if (name.empty() || name.size() > 64) return false;
++  if (name.front() == ' ' || name.back() == ' ') return false;
++  for (unsigned char c : name) if (c < 0x20 || c == 0x7f) return false;
++  return true;
++}
++
++std::optional<uint64_t> AccessTokenStore::Lookup(const std::string& token) const {
++  if (token.size() != 47) return std::nullopt;
++  const auto h = Sha256Hex(token);
++  std::lock_guard<std::mutex> lock(mutex_);
++  auto it = by_hash_.find(h);
++  if (it == by_hash_.end()) return std::nullopt;
++  if (CRYPTO_memcmp(it->second.token.data(), token.data(), token.size()) != 0) return std::nullopt;
++  return it->second.id;
++}
++
++std::string AccessTokenStore::Label(uint64_t id) const {
++  std::lock_guard<std::mutex> lock(mutex_);
++  auto it = labels_.find(id);
++  return it == labels_.end() ? "#" + std::to_string(id) : it->second;
++}
++
++size_t AccessTokenStore::ActiveCount() const {
++  std::lock_guard<std::mutex> lock(mutex_);
++  return by_hash_.size();
++}
++
++void AccessTokenStore::RecordUse(uint64_t id, const std::string& ip) {
++  std::lock_guard<std::mutex> lock(mutex_);
++  pending_use_[id] = {now_(), ip};
++}
++
++void AccessTokenStore::RecordDevice(uint64_t id, const std::string& device_id) {
++  std::lock_guard<std::mutex> lock(mutex_);
++  pending_devices_[{id, device_id}] = now_();
++  ++online_[{id, device_id}];
++}
++
++void AccessTokenStore::SetOffline(uint64_t id, const std::string& device_id) {
++  std::lock_guard<std::mutex> lock(mutex_);
++  auto it = online_.find({id, device_id});
++  if (it != online_.end() && --it->second <= 0) online_.erase(it);
++}
++
++void AccessTokenStore::Flush(bool force) {
++  std::lock_guard<std::mutex> flush_lock(flush_mutex_);
++  decltype(pending_use_) pending_use;
++  decltype(pending_devices_) pending_devices;
++  {
++    std::lock_guard<std::mutex> lock(mutex_);
++    const auto t = now_();
++    if (!force && last_flush_ != 0 && t - last_flush_ < 60) return;
++    last_flush_ = t;
++    pending_use.swap(pending_use_);
++    pending_devices.swap(pending_devices_);
++  }
++  if (pending_use.empty() && pending_devices.empty()) return;
++
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  try {
++    Exec("BEGIN");
++    for (const auto& [id, use] : pending_use) {
++      Stmt(db_, "UPDATE access_tokens SET last_used_at=?1, last_used_ip=?2 WHERE id=?3")
++          .Bind(1, use.first).Bind(2, use.second).Bind(3, static_cast<int64_t>(id)).Step();
++    }
++    for (const auto& [key, seen] : pending_devices) {
++      Stmt(db_, "INSERT INTO access_token_devices(token_id, device_id, first_seen_at, last_seen_at) "
++                "SELECT ?1, ?2, ?3, ?3 WHERE EXISTS (SELECT 1 FROM access_tokens WHERE id=?1) "
++                "ON CONFLICT(token_id, device_id) DO UPDATE SET last_seen_at=excluded.last_seen_at")
++          .Bind(1, static_cast<int64_t>(key.first)).Bind(2, key.second).Bind(3, seen).Step();
++    }
++    Exec("COMMIT");
++  } catch (...) {
++    if (!sqlite3_get_autocommit(db_)) {
++      try { Exec("ROLLBACK"); } catch (...) {}  // 保留原始异常。
++    }
++    std::lock_guard<std::mutex> lock(mutex_);
++    pending_use_.merge(pending_use);
++    for (auto& [id, use] : pending_use) {
++      auto& current = pending_use_.at(id);
++      if (use.first > current.first) current = std::move(use);
++    }
++    pending_devices_.merge(pending_devices);
++    for (const auto& [key, seen] : pending_devices) {
++      auto& current = pending_devices_.at(key);
++      if (seen > current) current = seen;
++    }
++    throw;
++  }
++}
++
++AccessToken AccessTokenStore::Get(uint64_t id) {
++  Stmt q(db_, "SELECT t.id, t.name, t.token, t.created_at, t.last_used_at, t.last_used_ip, t.revoked_at, "
++              "(SELECT COUNT(*) FROM access_token_devices d WHERE d.token_id=t.id) "
++              "FROM access_tokens t WHERE t.id=?1");
++  q.Bind(1, static_cast<int64_t>(id));
++  if (!q.Step()) throw kNotFound;
++  AccessToken t;
++  t.id = static_cast<uint64_t>(q.Int(0)); t.name = q.Text(1); t.token = q.Text(2);
++  t.created_at = q.Int(3); t.last_used_at = q.Int(4); t.last_used_ip = q.Text(5);
++  t.revoked_at = q.Int(6); t.device_count = static_cast<size_t>(q.Int(7));
++  return t;
++}
++
++std::vector<AccessToken> AccessTokenStore::List() {
++  Flush(true);
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  std::vector<uint64_t> ids;
++  { Stmt q(db_, "SELECT id FROM access_tokens ORDER BY id"); while (q.Step()) ids.push_back(static_cast<uint64_t>(q.Int(0))); }
++  std::vector<AccessToken> out;
++  for (auto id : ids) out.push_back(Get(id));
++  return out;
++}
++
++AccessToken AccessTokenStore::Create(const std::string& name) {
++  if (!ValidName(name)) throw AccessTokenError(400, "invalid_name", "名称需为 1–64 字节，不能含控制字符，首尾不能是空格");
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  { Stmt q(db_, "SELECT 1 FROM access_tokens WHERE name=?1"); q.Bind(1, name);
++    if (q.Step()) throw AccessTokenError(409, "name_taken", "名称已被使用"); }
++  const auto token = Generate();
++  Stmt(db_, "INSERT INTO access_tokens(name, token, token_sha256, created_at) VALUES(?1, ?2, ?3, ?4)")
++      .Bind(1, name).Bind(2, token).Bind(3, Sha256Hex(token)).Bind(4, now_()).Step();
++  const auto id = static_cast<uint64_t>(sqlite3_last_insert_rowid(db_));
++  LoadCache();
++  return Get(id);
++}
++
++AccessToken AccessTokenStore::Rename(uint64_t id, const std::string& name) {
++  if (!ValidName(name)) throw AccessTokenError(400, "invalid_name", "名称需为 1–64 字节，不能含控制字符，首尾不能是空格");
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  Get(id);
++  { Stmt q(db_, "SELECT 1 FROM access_tokens WHERE name=?1 AND id<>?2"); q.Bind(1, name).Bind(2, static_cast<int64_t>(id));
++    if (q.Step()) throw AccessTokenError(409, "name_taken", "名称已被使用"); }
++  Stmt(db_, "UPDATE access_tokens SET name=?1 WHERE id=?2").Bind(1, name).Bind(2, static_cast<int64_t>(id)).Step();
++  LoadCache();
++  return Get(id);
++}
++
++AccessToken AccessTokenStore::SetRevoked(uint64_t id, bool revoked) {
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  Get(id);
++  Stmt(db_, "UPDATE access_tokens SET revoked_at=?1 WHERE id=?2")
++      .Bind(1, revoked ? now_() : 0).Bind(2, static_cast<int64_t>(id)).Step();
++  LoadCache();
++  return Get(id);
++}
++
++void AccessTokenStore::Delete(uint64_t id) {
++  std::lock_guard<std::mutex> db_lock(db_mutex_);
++  Get(id);
++  Exec("BEGIN");
++  try {
++    Stmt(db_, "DELETE FROM access_token_devices WHERE token_id=?1").Bind(1, static_cast<int64_t>(id)).Step();
++    Stmt(db_, "DELETE FROM access_tokens WHERE id=?1").Bind(1, static_cast<int64_t>(id)).Step();
++    Exec("COMMIT");
++  } catch (...) {
++    if (!sqlite3_get_autocommit(db_)) {
++      try { Exec("ROLLBACK"); } catch (...) {}  // 保留原始异常。
++    }
++    throw;
++  }
++  LoadCache();
++  std::lock_guard<std::mutex> lock(mutex_);
++  pending_use_.erase(id);
++  for (auto it = pending_devices_.begin(); it != pending_devices_.end();)
++    it = it->first.first == id ? pending_devices_.erase(it) : std::next(it);
++}
++
++std::vector<AccessTokenDevice> AccessTokenStore::Devices(uint64_t id) {
++  Flush(true);
++  std::vector<AccessTokenDevice> out;
++  {
++    std::lock_guard<std::mutex> db_lock(db_mutex_);
++    Stmt q(db_, "SELECT device_id, first_seen_at, last_seen_at FROM access_token_devices "
++                "WHERE token_id=?1 ORDER BY last_seen_at DESC");
++    q.Bind(1, static_cast<int64_t>(id));
++    while (q.Step()) out.push_back({q.Text(0), q.Int(1), q.Int(2), false});
++  }
++  std::lock_guard<std::mutex> lock(mutex_);
++  for (auto& device : out) device.online = online_.count({id, device.device_id}) > 0;
++  return out;
++}
+diff --git a/src/access/access_token_store.h b/src/access/access_token_store.h
+new file mode 100644
+index 0000000..189a05a
+--- /dev/null
++++ b/src/access/access_token_store.h
+@@ -0,0 +1,90 @@
++// src/access/access_token_store.h
++#ifndef _ACCESS_TOKEN_STORE_H_
++#define _ACCESS_TOKEN_STORE_H_
++
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <optional>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++struct sqlite3;
++
++struct AccessToken {
++  uint64_t id = 0;
++  std::string name, token;
++  int64_t created_at = 0, last_used_at = 0, revoked_at = 0;  // revoked_at 为 0 表示有效
++  std::string last_used_ip;
++  size_t device_count = 0;
++};
++
++struct AccessTokenDevice {
++  std::string device_id;
++  int64_t first_seen_at = 0, last_seen_at = 0;
++  bool online = false;
++};
++
++class AccessTokenError : public std::runtime_error {
++ public:
++  AccessTokenError(int status, std::string code, const std::string& message)
++      : std::runtime_error(message), status(status), code(std::move(code)) {}
++  int status;        // HTTP 状态：400、404、409
++  std::string code;  // invalid_name、not_found、name_taken
++};
++
++// 线程安全。Lookup / Label / ActiveCount / RecordUse / RecordDevice / SetOffline
++// 只访问内存状态，可在网络线程调用。数据库操作只在工作线程执行。
++class AccessTokenStore {
++ public:
++  using Now = std::function<int64_t()>;  // Unix 秒
++  explicit AccessTokenStore(const std::string& db_path, Now now = nullptr);
++  ~AccessTokenStore();
++  AccessTokenStore(const AccessTokenStore&) = delete;
++  AccessTokenStore& operator=(const AccessTokenStore&) = delete;
++
++  std::vector<AccessToken> List();
++  AccessToken Create(const std::string& name);
++  AccessToken Rename(uint64_t id, const std::string& name);
++  AccessToken SetRevoked(uint64_t id, bool revoked);
++  void Delete(uint64_t id);
++  std::vector<AccessTokenDevice> Devices(uint64_t id);
++
++  std::optional<uint64_t> Lookup(const std::string& token) const;
++  std::string Label(uint64_t id) const;  // “名称(cdt_xxxx…)”，用于日志
++  size_t ActiveCount() const;
++  void RecordUse(uint64_t id, const std::string& ip);
++  void RecordDevice(uint64_t id, const std::string& device_id);
++  void SetOffline(uint64_t id, const std::string& device_id);
++  // 把内存里的最后使用时间和设备记录写库；force=false 时距上次写库不足 60 秒就跳过。
++  void Flush(bool force = false);
++
++  static std::string Generate();                       // cdt_ + 43 位 base64url
++  static std::string Mask(const std::string& token);   // cdt_xxxx…
++  static bool ValidName(const std::string& name);      // 1–64 字节，不含控制字符，首尾非空白
++
++ private:
++  struct Cached { uint64_t id; std::string token, name; };
++  // 调用方持有 db_mutex_。LoadCache 查询完成后短暂获取 mutex_ 交换缓存。
++  void LoadCache();
++  AccessToken Get(uint64_t id);
++  void Exec(const char* sql);
++  sqlite3* db_ = nullptr;
++  Now now_;
++  // Flush 按取出顺序写入批次。需要同时持锁时，按以下声明顺序获取。
++  std::mutex flush_mutex_;
++  std::mutex db_mutex_;  // 保护 SQLite 连接和事务。
++  mutable std::mutex mutex_;  // 只保护下列内存状态，持锁期间不得访问 SQLite。
++  std::map<std::string, Cached> by_hash_;  // sha256(hex) → 有效令牌
++  std::map<uint64_t, std::string> labels_;
++  std::map<uint64_t, std::pair<int64_t, std::string>> pending_use_;
++  std::map<std::pair<uint64_t, std::string>, int64_t> pending_devices_;
++  std::map<std::pair<uint64_t, std::string>, int> online_;
++  int64_t last_flush_ = 0;
++};
++
++#endif
 diff --git a/tests/access_gate_test.cpp b/tests/access_gate_test.cpp
 new file mode 100644
 index 0000000..9e2bd11
@@ -284,8 +679,89 @@ index 0000000..9e2bd11
 +  if (failures) { std::cerr << failures << " 项失败" << std::endl; return 1; }
 +  return 0;
 +}
+diff --git a/tests/access_token_store_test.cpp b/tests/access_token_store_test.cpp
+new file mode 100644
+index 0000000..670f7d5
+--- /dev/null
++++ b/tests/access_token_store_test.cpp
+@@ -0,0 +1,75 @@
++// tests/access_token_store_test.cpp
++#include "access_token_store.h"
++
++#include <cstdio>
++#include <iostream>
++#include <string>
++#include <unistd.h>
++
++int main() {
++  int failures = 0;
++  auto expect = [&failures](bool ok, const std::string& what) {
++    if (!ok) { std::cerr << "FAIL: " << what << std::endl; ++failures; }
++  };
++  char tmpl[] = "/tmp/access-token-test-XXXXXX";
++  const std::string dir = mkdtemp(tmpl);
++  const std::string db = dir + "/t.db";
++  int64_t clock = 1000;
++  auto now = [&clock] { return clock; };
++
++  const auto g = AccessTokenStore::Generate();
++  expect(g.size() == 47 && g.rfind("cdt_", 0) == 0, "generated format");
++  expect(g.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", 4) == std::string::npos,
++         "base64url alphabet");
++  expect(AccessTokenStore::Mask(g) == g.substr(0, 8) + "…", "mask");
++  expect(!AccessTokenStore::ValidName("") && !AccessTokenStore::ValidName(" a") &&
++         !AccessTokenStore::ValidName(std::string(65, 'a')) && AccessTokenStore::ValidName("Cob 的手机"),
++         "name rules");
++
++  uint64_t id = 0;
++  std::string token;
++  {
++    AccessTokenStore s(db, now);
++    auto t = s.Create("Cob 电脑");
++    id = t.id; token = t.token;
++    expect(t.revoked_at == 0 && t.created_at == 1000, "created");
++    try { s.Create("Cob 电脑"); expect(false, "duplicate name must throw"); }
++    catch (const AccessTokenError& e) { expect(e.status == 409, "duplicate is 409"); }
++    try { s.Rename(999, "x"); expect(false, "rename missing must throw"); }
++    catch (const AccessTokenError& e) { expect(e.status == 404, "missing is 404"); }
++    expect(s.Lookup(token) == id, "lookup valid");
++    expect(!s.Lookup(token + "x") && !s.Lookup(""), "lookup invalid");
++    expect(s.ActiveCount() == 1, "active count");
++
++    s.RecordUse(id, "1.2.3.4");
++    s.RecordDevice(id, "123456789");
++    s.Flush(false);  // 距上次写库不足 60 秒，仍要写：首次 Flush 时 last_flush_ 为 0
++    clock = 1010;
++    auto devs = s.Devices(id);
++    expect(devs.size() == 1 && devs[0].device_id == "123456789" && devs[0].online, "device online");
++    s.SetOffline(id, "123456789");
++    expect(!s.Devices(id)[0].online, "device offline");
++
++    s.SetRevoked(id, true);
++    expect(!s.Lookup(token), "revoked not found");
++    expect(s.ActiveCount() == 0, "active count after revoke");
++    s.SetRevoked(id, false);
++    expect(s.Lookup(token) == id, "restored");
++    s.Rename(id, "Cob 笔记本");
++    expect(s.Label(id) == "Cob 笔记本(" + token.substr(0, 8) + "…)", "label");
++  }
++  {  // 重新打开：数据持久化
++    AccessTokenStore s(db, now);
++    auto list = s.List();
++    expect(list.size() == 1 && list[0].name == "Cob 笔记本" && list[0].token == token, "persisted");
++    expect(list[0].last_used_ip == "1.2.3.4" && list[0].last_used_at == 1000, "last use persisted");
++    expect(list[0].device_count == 1, "device count");
++    expect(s.Lookup(token) == id, "cache loaded");
++    s.Delete(id);
++    expect(s.List().empty() && !s.Lookup(token) && s.Devices(id).empty(), "deleted with devices");
++  }
++  std::remove((db + "-wal").c_str()); std::remove((db + "-shm").c_str());
++  std::remove(db.c_str()); rmdir(dir.c_str());
++  if (failures) { std::cerr << failures << " failure(s)" << std::endl; return 1; }
++  return 0;
++}
 diff --git a/xmake.lua b/xmake.lua
-index 66c59bb..536e5e7 100644
+index 66c59bb..a9a3be1 100644
 --- a/xmake.lua
 +++ b/xmake.lua
 @@ -69,6 +69,13 @@ target("admin")
@@ -311,7 +787,7 @@ index 66c59bb..536e5e7 100644
      add_files("src/signal_server.cpp", "src/resource_monitor.cpp")
  
  target("crossdesk_server")
-@@ -151,3 +158,10 @@ target("admin_controller_test")
+@@ -151,3 +158,17 @@ target("admin_controller_test")
      add_deps("admin", "transmission", "device_db_manager", "presence")
      add_files("tests/admin_controller_test.cpp")
      add_includedirs("src", "src/admin", "src/device_db_manager", "src/log")
@@ -321,4 +797,11 @@ index 66c59bb..536e5e7 100644
 +    set_default(false)
 +    add_deps("access")
 +    add_files("tests/access_gate_test.cpp")
++    add_includedirs("src/access", "src/log")
++
++target("access_token_store_test")
++    set_kind("binary")
++    set_default(false)
++    add_deps("access")
++    add_files("tests/access_token_store_test.cpp")
 +    add_includedirs("src/access", "src/log")
