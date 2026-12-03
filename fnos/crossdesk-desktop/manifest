@@ -1,5 +1,5 @@
 appname               = crossdesk-desktop
-version               = 1.7.8-cob.1
+version               = 1.7.8-cob.2
 display_name          = CrossDesk 远程桌面
 desc                  = 把 NAS 变成可被远程控制的 Xfce 桌面（CrossDesk 被控端）
 platform              = x86
