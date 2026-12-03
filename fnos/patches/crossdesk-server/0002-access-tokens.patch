@@ -604,6 +604,189 @@ index 0000000..189a05a
 +};
 +
 +#endif
+diff --git a/src/access/token_api.cpp b/src/access/token_api.cpp
+new file mode 100644
+index 0000000..2898572
+--- /dev/null
++++ b/src/access/token_api.cpp
+@@ -0,0 +1,127 @@
++// src/access/token_api.cpp
++#include "token_api.h"
++
++#include <openssl/crypto.h>
++#include <openssl/sha.h>
++
++#include <chrono>
++#include <nlohmann/json.hpp>
++
++#include "admin_auth.h"
++
++using nlohmann::json;
++
++namespace {
++constexpr char kPrefix[] = "/api/admin/tokens";
++constexpr char kSessionCookie[] = "cd_admin_session";
++
++std::string PathOf(const std::string& resource) {
++  return resource.substr(0, resource.find('?'));
++}
++AdminHttpResponse Json(int status, const json& body) {
++  return {status, "application/json; charset=utf-8", {{"Cache-Control", "no-store"}}, body.dump()};
++}
++AdminHttpResponse Error(int status, const std::string& code, const std::string& message) {
++  return Json(status, {{"error", code}, {"message", message}});
++}
++bool SameSecret(const std::string& a, const std::string& b) {
++  unsigned char x[SHA256_DIGEST_LENGTH], y[SHA256_DIGEST_LENGTH];
++  SHA256(reinterpret_cast<const unsigned char*>(a.data()), a.size(), x);
++  SHA256(reinterpret_cast<const unsigned char*>(b.data()), b.size(), y);
++  return CRYPTO_memcmp(x, y, sizeof x) == 0;
++}
++json ToJson(const AccessToken& t) {
++  return {{"id", t.id}, {"name", t.name}, {"token", t.token}, {"created_at", t.created_at},
++          {"last_used_at", t.last_used_at}, {"last_used_ip", t.last_used_ip},
++          {"revoked", t.revoked_at != 0}, {"revoked_at", t.revoked_at},
++          {"device_count", t.device_count}};
++}
++}  // namespace
++
++TokenApi::TokenApi(AccessTokenStore* store, const AccessGate* gate, AdminAuth* auth,
++                   std::string internal_key, std::function<void(uint64_t)> on_disconnect)
++    : store_(store), gate_(gate), auth_(auth), internal_key_(std::move(internal_key)),
++      on_disconnect_(std::move(on_disconnect)) {}
++
++bool TokenApi::IsRoute(const std::string& resource) {
++  const auto p = PathOf(resource);
++  return p == kPrefix || p.rfind(std::string(kPrefix) + "/", 0) == 0;
++}
++
++bool TokenApi::Authorized(const AdminHttpRequest& r, bool* via_session) const {
++  *via_session = false;
++  const bool loopback = r.source_address == "127.0.0.1" || r.source_address == "::1";
++  if (!internal_key_.empty() && !r.internal_key.empty() && loopback &&
++      SameSecret(r.internal_key, internal_key_))
++    return true;
++  if (auth_ && auth_->IsEnabled()) {
++    const auto session = AdminAuth::ExtractCookie(r.cookie, kSessionCookie);
++    if (!session.empty() && auth_->ValidateSession(session)) { *via_session = true; return true; }
++  }
++  return false;
++}
++
++AdminHttpResponse TokenApi::Handle(const AdminHttpRequest& r) {
++  bool via_session = false;
++  if (!Authorized(r, &via_session)) return Error(401, "unauthorized", "需要管理员登录或本机内部密钥");
++  if (r.method == "POST") {
++    if (via_session &&
++        !auth_->ValidateCsrf(AdminAuth::ExtractCookie(r.cookie, kSessionCookie), r.csrf_token))
++      return Error(403, "invalid_csrf", "CSRF 校验失败，请刷新页面");
++  }
++  const auto path = PathOf(r.resource);
++  const auto tail = path.substr(sizeof(kPrefix) - 1);  // "" 或 "/{id}/{action}"
++  try {
++    auto name_from_body = [&r]() -> std::string {
++      const auto body = json::parse(r.body.empty() ? "{}" : r.body, nullptr, false);
++      if (body.is_discarded() || !body.is_object())
++        throw AccessTokenError(400, "invalid_json", "请求体必须是 JSON 对象");
++      if (!body.contains("name") || !body["name"].is_string())
++        throw AccessTokenError(400, "invalid_name", "缺少名称");
++      return body["name"].get<std::string>();
++    };
++    if (tail.empty() || tail == "/") {
++      if (r.method == "GET") {
++        json list = json::array();
++        for (const auto& t : store_->List()) list.push_back(ToJson(t));
++        const auto s = gate_->Stats(AccessGate::Clock::now());
++        return Json(200, {{"tokens", list}, {"allow_tokenless", gate_->AllowTokenless()},
++                          {"rejected_24h", {{"missing", s.missing}, {"invalid", s.invalid}, {"banned", s.banned}}}});
++      }
++      if (r.method == "POST") return Json(201, ToJson(store_->Create(name_from_body())));
++      return Error(405, "method_not_allowed", "不支持的方法");
++    }
++    // /{id}/{action}
++    const auto slash = tail.find('/', 1);
++    if (slash == std::string::npos) return Error(404, "not_found", "接口不存在");
++    const auto id_text = tail.substr(1, slash - 1);
++    const auto action = tail.substr(slash + 1);
++    if (id_text.empty() || id_text.size() > 18 ||
++        id_text.find_first_not_of("0123456789") != std::string::npos)
++      return Error(404, "not_found", "令牌不存在");
++    const uint64_t id = std::stoull(id_text);
++    if (action == "devices") {
++      if (r.method != "GET") return Error(405, "method_not_allowed", "不支持的方法");
++      json list = json::array();
++      for (const auto& d : store_->Devices(id))
++        list.push_back({{"device_id", d.device_id}, {"first_seen_at", d.first_seen_at},
++                        {"last_seen_at", d.last_seen_at}, {"online", d.online}});
++      return Json(200, {{"devices", list}});
++    }
++    if (action != "rename" && action != "revoke" && action != "restore" && action != "delete")
++      return Error(404, "not_found", "接口不存在");
++    if (r.method != "POST") return Error(405, "method_not_allowed", "不支持的方法");
++    if (action == "rename") return Json(200, ToJson(store_->Rename(id, name_from_body())));
++    if (action == "revoke") {
++      auto t = store_->SetRevoked(id, true);
++      if (on_disconnect_) on_disconnect_(id);
++      return Json(200, ToJson(t));
++    }
++    if (action == "restore") return Json(200, ToJson(store_->SetRevoked(id, false)));
++    store_->Delete(id);
++    if (on_disconnect_) on_disconnect_(id);
++    return Json(200, {{"ok", true}});
++  } catch (const AccessTokenError& e) {
++    return Error(e.status, e.code, e.what());
++  }
++}
+diff --git a/src/access/token_api.h b/src/access/token_api.h
+new file mode 100644
+index 0000000..6ee079b
+--- /dev/null
++++ b/src/access/token_api.h
+@@ -0,0 +1,32 @@
++// src/access/token_api.h
++#ifndef _TOKEN_API_H_
++#define _TOKEN_API_H_
++
++#include <cstdint>
++#include <functional>
++#include <string>
++
++#include "access_gate.h"
++#include "access_token_store.h"
++#include "admin_controller.h"  // AdminHttpRequest / AdminHttpResponse
++
++class AdminAuth;
++
++class TokenApi {
++ public:
++  // on_disconnect：令牌被吊销或删除后调用，由调用方切回网络线程断开相关连接。
++  TokenApi(AccessTokenStore* store, const AccessGate* gate, AdminAuth* auth,
++           std::string internal_key, std::function<void(uint64_t)> on_disconnect);
++  static bool IsRoute(const std::string& resource);
++  AdminHttpResponse Handle(const AdminHttpRequest& request);
++
++ private:
++  bool Authorized(const AdminHttpRequest& request, bool* via_session) const;
++  AccessTokenStore* store_;
++  const AccessGate* gate_;
++  AdminAuth* auth_;
++  std::string internal_key_;
++  std::function<void(uint64_t)> on_disconnect_;
++};
++
++#endif
+diff --git a/src/admin/admin_controller.h b/src/admin/admin_controller.h
+index d9aae7f..3f94ee9 100644
+--- a/src/admin/admin_controller.h
++++ b/src/admin/admin_controller.h
+@@ -25,6 +25,7 @@ struct AdminHttpRequest {
+   std::string csrf_token;
+   std::string content_type;
+   std::string source_address;  // Trusted TCP peer IP, without its source port.
++  std::string internal_key;    // X-CrossDesk-Internal-Key 请求头，只有令牌接口使用
+ };
+ 
+ struct AdminHttpResponse {
 diff --git a/tests/access_gate_test.cpp b/tests/access_gate_test.cpp
 new file mode 100644
 index 0000000..9e2bd11
@@ -760,8 +943,104 @@ index 0000000..670f7d5
 +  if (failures) { std::cerr << failures << " failure(s)" << std::endl; return 1; }
 +  return 0;
 +}
+diff --git a/tests/token_api_test.cpp b/tests/token_api_test.cpp
+new file mode 100644
+index 0000000..a14d9d6
+--- /dev/null
++++ b/tests/token_api_test.cpp
+@@ -0,0 +1,90 @@
++// tests/token_api_test.cpp
++#include "token_api.h"
++
++#include <cstdio>
++#include <iostream>
++#include <nlohmann/json.hpp>
++#include <string>
++#include <unistd.h>
++
++#include "admin_auth.h"
++
++using nlohmann::json;
++
++int main() {
++  int failures = 0;
++  auto expect = [&failures](bool ok, const std::string& what) {
++    if (!ok) { std::cerr << "失败：" << what << std::endl; ++failures; }
++  };
++  char tmpl[] = "/tmp/token-api-test-XXXXXX";
++  const std::string dir = mkdtemp(tmpl);
++  AccessTokenStore store(dir + "/t.db");
++  AccessGate gate([&store](const std::string& t) { return store.Lookup(t); }, false);
++  AdminAuth auth("admin", "pass-1234", std::chrono::seconds(600));
++  std::vector<uint64_t> disconnected;
++  TokenApi api(&store, &gate, &auth, "k3y", [&](uint64_t id) { disconnected.push_back(id); });
++
++  auto req = [](std::string method, std::string path, std::string body = "") {
++    AdminHttpRequest r;
++    r.method = std::move(method); r.resource = std::move(path); r.body = std::move(body);
++    r.content_type = "application/json"; r.source_address = "127.0.0.1"; r.internal_key = "k3y";
++    return r;
++  };
++
++  expect(TokenApi::IsRoute("/api/admin/tokens") && TokenApi::IsRoute("/api/admin/tokens/3/revoke?x=1") &&
++         !TokenApi::IsRoute("/api/admin/tokensx") && !TokenApi::IsRoute("/api/admin/stats"), "令牌路由识别");
++
++  // 鉴权
++  auto r = req("GET", "/api/admin/tokens"); r.internal_key = "bad";
++  expect(api.Handle(r).status == 401, "拒绝错误密钥");
++  r = req("GET", "/api/admin/tokens"); r.source_address = "10.0.0.5";
++  expect(api.Handle(r).status == 401, "内部密钥仅允许回环来源");
++  r = req("GET", "/api/admin/tokens"); r.source_address = "::1";
++  expect(api.Handle(r).status == 200, "允许 IPv6 回环来源");
++  {
++    auto token = auth.Login("admin", "pass-1234");
++    expect(token.has_value(), "管理员登录");
++    AdminHttpRequest s = req("POST", "/api/admin/tokens", R"({"name":"via-session"})");
++    s.internal_key.clear(); s.source_address = "8.8.8.8";
++    s.cookie = "cd_admin_session=" + *token;
++    expect(api.Handle(s).status == 403, "拒绝缺少 CSRF 令牌的会话 POST");
++    s.csrf_token = *auth.CsrfToken(*token);
++    expect(api.Handle(s).status == 201, "允许带 CSRF 令牌的会话 POST");
++  }
++
++  // 增删改
++  auto created = api.Handle(req("POST", "/api/admin/tokens", R"({"name":"Cob 手机"})"));
++  expect(created.status == 201, "新建返回 201");
++  auto t = json::parse(created.body);
++  const auto id = t["id"].get<uint64_t>();
++  expect(t["token"].get<std::string>().rfind("cdt_", 0) == 0 && t["revoked"] == false, "新建响应体");
++  expect(api.Handle(req("POST", "/api/admin/tokens", R"({"name":"Cob 手机"})")).status == 409, "名称重复返回 409");
++  expect(api.Handle(req("POST", "/api/admin/tokens", R"({"name":""})")).status == 400, "无效名称返回 400");
++  expect(api.Handle(req("POST", "/api/admin/tokens", "not json")).status == 400, "无效 JSON 返回 400");
++  auto e = json::parse(api.Handle(req("POST", "/api/admin/tokens", R"({"name":""})")).body);
++  expect(e["error"] == "invalid_name" && !e["message"].get<std::string>().empty(), "错误响应格式");
++
++  const auto base = "/api/admin/tokens/" + std::to_string(id);
++  expect(api.Handle(req("POST", base + "/rename", R"({"name":"Cob 旧手机"})")).status == 200, "改名");
++  expect(api.Handle(req("POST", base + "/revoke")).status == 200, "吊销");
++  expect(disconnected.size() == 1 && disconnected[0] == id, "吊销时断开连接");
++  expect(!store.Lookup(t["token"].get<std::string>()), "存储拒绝已吊销令牌");
++  expect(api.Handle(req("POST", base + "/restore")).status == 200, "恢复");
++  expect(api.Handle(req("GET", base + "/devices")).status == 200, "设备列表");
++  expect(api.Handle(req("POST", "/api/admin/tokens/999/revoke")).status == 404, "令牌不存在时返回 404");
++  expect(api.Handle(req("POST", base + "/nope")).status == 404, "未知操作返回 404");
++  expect(api.Handle(req("GET", base + "/revoke")).status == 405, "方法不支持时返回 405");
++
++  auto list = json::parse(api.Handle(req("GET", "/api/admin/tokens")).body);
++  expect(list["tokens"].size() == 2 && list["allow_tokenless"] == false, "令牌列表");
++  expect(list["rejected_24h"].contains("missing") && list["rejected_24h"].contains("invalid") &&
++         list["rejected_24h"].contains("banned"), "列表包含拒绝统计");
++
++  expect(api.Handle(req("POST", base + "/delete")).status == 200, "删除");
++  expect(disconnected.size() == 2, "删除时断开连接");
++  expect(json::parse(api.Handle(req("GET", "/api/admin/tokens")).body)["tokens"].size() == 1, "令牌已删除");
++
++  std::system(("rm -rf " + dir).c_str());
++  if (failures) { std::cerr << "失败用例数：" << failures << std::endl; return 1; }
++  return 0;
++}
 diff --git a/xmake.lua b/xmake.lua
-index 66c59bb..a9a3be1 100644
+index 66c59bb..ce418a7 100644
 --- a/xmake.lua
 +++ b/xmake.lua
 @@ -69,6 +69,13 @@ target("admin")
@@ -770,7 +1049,7 @@ index 66c59bb..a9a3be1 100644
  
 +target("access")
 +    set_kind("object")
-+    add_deps("log")
++    add_deps("log", "admin")
 +    add_files("src/access/*.cpp")
 +    add_includedirs("src/access", {public = true})
 +    add_includedirs("src", "src/admin", "src/log")
@@ -787,7 +1066,7 @@ index 66c59bb..a9a3be1 100644
      add_files("src/signal_server.cpp", "src/resource_monitor.cpp")
  
  target("crossdesk_server")
-@@ -151,3 +158,17 @@ target("admin_controller_test")
+@@ -151,3 +158,24 @@ target("admin_controller_test")
      add_deps("admin", "transmission", "device_db_manager", "presence")
      add_files("tests/admin_controller_test.cpp")
      add_includedirs("src", "src/admin", "src/device_db_manager", "src/log")
@@ -805,3 +1084,10 @@ index 66c59bb..a9a3be1 100644
 +    add_deps("access")
 +    add_files("tests/access_token_store_test.cpp")
 +    add_includedirs("src/access", "src/log")
++
++target("token_api_test")
++    set_kind("binary")
++    set_default(false)
++    add_deps("access", "admin", "transmission", "device_db_manager", "presence")
++    add_files("tests/token_api_test.cpp")
++    add_includedirs("src", "src/access", "src/admin", "src/device_db_manager", "src/log")
