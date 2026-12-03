@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 )
 
 type Router struct {
@@ -46,8 +45,9 @@ func (rt *Router) init() {
 		rt.transport = &http.Transport{
 			// 回环连接，上游证书主机名是公网域名
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			IdleConnTimeout: 90 * time.Second,
-			MaxIdleConns:    10,
+			// 信令服务（websocketpp）回完 HTTP 请求就关连接，却不带 Connection: close。
+			// 复用连接时 POST 可能拿到 EOF 变成 502，所以每个请求用新连接（回环，开销很小）。
+			DisableKeepAlives: true,
 		}
 		rp := &httputil.ReverseProxy{Transport: rt.transport}
 		rp.Director = func(req *http.Request) {

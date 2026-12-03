@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func newTestRouter(t *testing.T, adminUpstream string) *Router {
@@ -117,7 +116,7 @@ func TestAdminProxyUsesSharedTransport(t *testing.T) {
 	tr, rp := r.transport, r.proxy
 	get(r, "/app/crossdesk-server/admin/")
 	get(r, "/app/crossdesk-server/admin/")
-	if r.transport != tr || r.proxy != rp || tr.IdleConnTimeout != 90*time.Second || tr.MaxIdleConns != 10 || !tr.TLSClientConfig.InsecureSkipVerify {
+	if r.transport != tr || r.proxy != rp || !tr.DisableKeepAlives || !tr.TLSClientConfig.InsecureSkipVerify {
 		t.Fatal("Transport 和 ReverseProxy 应只建一次且参数正确")
 	}
 }
@@ -182,5 +181,29 @@ func TestAdminProxyStripsInternalKey(t *testing.T) {
 	rt.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("上游应返回 204，实际 %d", rec.Code)
+	}
+}
+
+// 信令服务回完就关连接却不带 Connection: close；代理复用连接时 POST 会变成 502。
+func TestAdminProxyNoConnectionReuse(t *testing.T) {
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+		buf.Flush()
+		go func() { b := make([]byte, 1); buf.Read(b); c.Close() }()
+	}))
+	up.StartTLS()
+	defer up.Close()
+	rt := newTestRouter(t, up.URL)
+	for i := 0; i < 20; i++ {
+		m := []string{http.MethodGet, http.MethodPost}[i%2]
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, httptest.NewRequest(m, rt.Prefix+"/api/admin/stats", strings.NewReader("{}")))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("第 %d 个请求（%s）：%d", i, m, rec.Code)
+		}
 	}
 }

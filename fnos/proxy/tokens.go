@@ -26,6 +26,9 @@ func (c *TokenClient) http() *http.Client {
 	if c.client == nil {
 		c.client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // 回环连接，证书是公网域名的
+			// 信令服务（websocketpp）回完 HTTP 请求就关连接，却不带 Connection: close。
+			// 复用连接时紧接着的 POST 可能拿到 EOF（Go 不重试 POST），所以每个请求用新连接。
+			DisableKeepAlives: true,
 		}}
 	}
 	return c.client

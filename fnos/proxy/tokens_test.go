@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -117,5 +120,45 @@ func TestConfigTokensAdminOnly(t *testing.T) {
 		if rec.Code != 404 {
 			t.Errorf("%s 应 404，得到 %d", p, rec.Code)
 		}
+	}
+}
+
+// 上游 websocketpp 回完 HTTP 请求就关连接，却不带 Connection: close。
+// 客户端若复用连接，紧接着的 POST 会拿到 EOF（Go 不会重试 POST）。
+func TestTokenClientNoConnectionReuse(t *testing.T) {
+	var conns int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("no hijacker")
+		}
+		c, buf, err := hj.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"tokens":[]}`
+		fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		buf.Flush()
+		// 同一连接上再来请求时直接断开不回应：等同于客户端恰好在服务端关连接时复用了它
+		go func() { b := make([]byte, 1); buf.Read(b); c.Close() }()
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			atomic.AddInt32(&conns, 1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	c := &TokenClient{SettingsFile: writeSettings(t, ""), BaseURL: srv.URL}
+	for i := 0; i < 3; i++ {
+		if _, _, err := c.Do("GET", "", nil); err != nil {
+			t.Fatalf("GET %d：%v", i, err)
+		}
+		if _, _, err := c.Do("POST", "/1/revoke", map[string]string{}); err != nil {
+			t.Fatalf("POST %d：%v", i, err)
+		}
+	}
+	if n := atomic.LoadInt32(&conns); n != 6 {
+		t.Fatalf("连接数=%d，应为每个请求一条（6）", n)
 	}
 }
