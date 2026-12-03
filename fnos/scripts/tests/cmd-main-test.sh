@@ -293,4 +293,14 @@ grep -Eq '^--user-quota(=|$)' "$T/turnserver.args" && fail "每份中继凭据�
 grep -Fxq 'CROSSDESK_ALLOW_TOKENLESS=1' "$T/server.env" || fail "信令服务应允许无令牌连接"
 bash "$MAIN" stop; no_leftover || fail "残留进程（15）"
 
+echo "== 16. 只限总带宽：单会话上限取总带宽（coturn 要求两者同时设置）"
+write_settings 127.0.0.1
+echo 'CD_TURN_TOTAL_MBPS=50' >> "$V/settings.env"
+rm -f "$T/server.env" "$T/turnserver.args"
+bash "$MAIN" start || fail "只限总带宽 start 返回非 0"
+sleep 1
+grep -Fxq -- '--bps-capacity=6250000' "$T/turnserver.args" || fail "总带宽应为 6250000 字节/秒"
+grep -Fxq -- '--max-bps=6250000' "$T/turnserver.args" || fail "单会话上限应取总带宽"
+bash "$MAIN" stop; no_leftover || fail "残留进程（16）"
+
 echo PASS

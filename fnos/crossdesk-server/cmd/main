@@ -153,7 +153,10 @@ do_start() {
     --denied-peer-ip=100.100.100.200)
   [ -n "$CD_INTERNAL_IP" ] && turn_args+=(--allowed-peer-ip="$CD_INTERNAL_IP")
   # 带宽从 Mbps 换算成字节/秒（乘以 125000）。限流项为 0 时不传对应参数。
-  [ "$CD_TURN_SESSION_MBPS" != 0 ] && turn_args+=(--max-bps="$((CD_TURN_SESSION_MBPS * 125000))")
+  # coturn 要求设了 --bps-capacity 必须同时设 --max-bps：只限总带宽时，单会话上限取总带宽
+  local session_mbps="$CD_TURN_SESSION_MBPS"
+  [ "$session_mbps" = 0 ] && session_mbps="$CD_TURN_TOTAL_MBPS"
+  [ "$session_mbps" != 0 ] && turn_args+=(--max-bps="$((session_mbps * 125000))")
   [ "$CD_TURN_TOTAL_MBPS" != 0 ] && turn_args+=(--bps-capacity="$((CD_TURN_TOTAL_MBPS * 125000))")
   [ "$CD_TURN_DEVICE_QUOTA" != 0 ] && turn_args+=(--user-quota="$CD_TURN_DEVICE_QUOTA")
   [ "$CD_TURN_TOTAL_QUOTA" != 0 ] && turn_args+=(--total-quota="$CD_TURN_TOTAL_QUOTA")
