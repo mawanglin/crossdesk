@@ -27,7 +27,7 @@ var (
 
 func DefaultSettings() map[string]string {
 	return map[string]string{
-		"CD_PUBLIC_HOST": "", "CD_INTERNAL_IP": "", "CD_SIGNAL_PORT": "9099", "CD_TURN_PORT": "3478",
+		"CD_PUBLIC_HOST": "", "CD_INTERNAL_IP": "", "CD_SIGNAL_PORT": "9099", "CD_TURN_PORT": "3490",
 		"CD_MIN_PORT": "50000", "CD_MAX_PORT": "60000", "CD_CERT_SOURCE": "selfsigned", "CD_FNOS_CERT": "",
 		"CD_ADMIN_USER": "", "CD_ADMIN_PASS": "",
 		"CD_ALLOW_TOKENLESS": "0", "CD_TURN_SESSION_MBPS": "0", "CD_TURN_TOTAL_MBPS": "0",

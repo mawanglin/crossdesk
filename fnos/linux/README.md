@@ -36,7 +36,7 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 | `--public-host` | 客户端连接的域名或公网 IP | 必填 |
 | `--internal-ip` | 本机网卡的 IPv4（TURN 监听和中继用）。云服务器上一般是内网 IP | 默认路由网卡的地址 |
 | `--signal-port` | 信令和管理后台端口（TCP） | 9099 |
-| `--turn-port` | STUN / TURN 端口（UDP + TCP） | 3478 |
+| `--turn-port` | STUN / TURN 端口（UDP + TCP） | 3490 |
 | `--min-port` / `--max-port` | TURN 中继端口范围（UDP） | 50000 / 60000 |
 | `--web-port` | Web 控制端 HTTPS 端口，`0` 表示不启用 | 9098 |
 | `--cert` | 证书来源：`selfsigned` 自签，或 `file` 用已有证书 | selfsigned |
@@ -45,6 +45,8 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 | `--web-user` / `--web-pass` | Web 控制端的登录账号，两项都留空则打开页面不需要登录 | 不需要登录（终端里 `init` 会询问） |
 
 以后修改配置用 `set`，会自动重启服务，例如：`sudo crossdesk-server-ctl set signal_port=9443 web_port=0`。
+
+升级会保留已有的 TURN 端口。要将旧安装切换到 3490，请运行 `sudo crossdesk-server-ctl set turn_port=3490`。
 
 ## 证书
 
@@ -68,7 +70,7 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 | 端口 | 用途 |
 |---|---|
 | TCP 9099 | 信令、管理后台 |
-| UDP + TCP 3478 | STUN / TURN |
+| UDP + TCP 3490 | STUN / TURN |
 | UDP 50000–60000 | TURN 中继 |
 | TCP 9098 | Web 控制端（不启用可不开） |
 

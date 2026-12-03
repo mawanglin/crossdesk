@@ -33,7 +33,7 @@ func TestValidateWebPort(t *testing.T) {
 			t.Errorf("CD_WEB_PORT=%q 应允许：%v", v, err)
 		}
 	}
-	for _, v := range []string{"9099", "3478", "55000", "abc"} {
+	for _, v := range []string{"9099", "3490", "55000", "abc"} {
 		if err := ValidateUpdate(map[string]string{"CD_WEB_PORT": v}, cur); err == nil {
 			t.Errorf("CD_WEB_PORT=%q 应被拒绝", v)
 		}

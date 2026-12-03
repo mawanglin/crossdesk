@@ -4,7 +4,7 @@
     "items": [
       {
         "type": "tips",
-        "helpText": "本应用在 NAS 上运行 CrossDesk 信令服务和 Coturn 中继，会开放 TCP 9099、TCP/UDP 3478 和 UDP 50000–60000。安装后打开应用，在配置页填写公网地址、选择证书。"
+        "helpText": "本应用在 NAS 上运行 CrossDesk 信令服务和 Coturn 中继，会开放 TCP 9099、TCP/UDP 3490 和 UDP 50000–60000。安装后打开应用，在配置页填写公网地址、选择证书。"
       }
     ]
   }

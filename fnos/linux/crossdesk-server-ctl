@@ -62,7 +62,7 @@ usage() {
   init [选项]            首次配置（缺少的项在终端里交互询问）
     --public-host 域名或IP    客户端连接的地址（必填）
     --internal-ip IP          本机网卡 IPv4（TURN 监听和中继用，默认取默认路由网卡）
-    --signal-port 端口(9099)  --turn-port 端口(3478)  --min-port 端口(50000)  --max-port 端口(60000)
+    --signal-port 端口(9099)  --turn-port 端口(3490)  --min-port 端口(50000)  --max-port 端口(60000)
     --web-port 端口(9098)     Web 控制端 HTTPS 端口，0 表示不启用
     --web-user 用户名 --web-pass 密码     Web 控制端登录账号（公网部署强烈建议设置；都留空则不需要登录）
     --cert selfsigned|file    证书来源：自签（默认）或已有证书文件

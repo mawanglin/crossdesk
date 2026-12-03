@@ -44,7 +44,27 @@ build_server() {
   ( cd "${FNOS_DIR}" && fnpack build --directory crossdesk-server )
   [ -f "${FNOS_DIR}/crossdesk-server.fpk" ] || die "没找到 fnpack 的输出 ${FNOS_DIR}/crossdesk-server.fpk"
   mkdir -p "$DIST_DIR"
-  mv "${FNOS_DIR}/crossdesk-server.fpk" "$TARGET"
+  # fnpack 1.2.3 会漏掉包根目录中 config/resource 引用的端口声明。
+  python3 - "${FNOS_DIR}/crossdesk-server.fpk" "${PKG}/crossdesk-server.sc" "${TARGET}.part" <<'PY'
+import sys
+import tarfile
+
+source, ports, target = sys.argv[1:]
+with tarfile.open(source, "r|gz") as fpk, tarfile.open(target, "w:gz") as output:
+    for member in fpk:
+        if member.name.removeprefix("./") == "crossdesk-server.sc":
+            continue
+        data = fpk.extractfile(member) if member.isfile() else None
+        output.addfile(member, data)
+    entry = output.gettarinfo(ports, arcname="crossdesk-server.sc")
+    entry.uid = entry.gid = 0
+    entry.uname = entry.gname = "root"
+    entry.mode = 0o644
+    with open(ports, "rb") as data:
+        output.addfile(entry, data)
+PY
+  mv "${TARGET}.part" "$TARGET"
+  rm -f "${FNOS_DIR}/crossdesk-server.fpk"
   log "产物：${TARGET}（$(du -h --apparent-size "$TARGET" | cut -f1)）"
 
   # 只保留最新 2 个版本

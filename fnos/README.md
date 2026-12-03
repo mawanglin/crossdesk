@@ -41,6 +41,8 @@ rootfs 可用 `mmdebstrap` 生成 Debian 11/12，或解开 Rocky 官方的 Conta
 不要用 `appcenter-cli install-local` 升级：它会先卸载旧版，再从只有 root 能进的临时目录运行新版的 `install_init`；本应用的生命周期脚本以应用用户 `cdsvc` 身份运行，进不去这个目录，安装会失败并回滚，**数据目录也会被一起删掉**（2026-12-02 真机实测，失败了两次）。
 `appcenter-cli install-fpk` 只能用于首次安装。
 
+从 `1.7.8-cob.12` 起，新安装的 STUN/TURN 端口默认为 TCP/UDP 3490。升级会保留原有端口，可在应用配置页修改。
+
 ## 证书
 
 配置页“证书来源”二选一：

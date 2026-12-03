@@ -45,11 +45,12 @@ id crossdesk > /dev/null || fail "应创建 crossdesk 用户"
 command -v crossdesk-server-ctl > /dev/null || fail "crossdesk-server-ctl 不在 PATH"
 
 echo "== 2. init（非交互）"
-crossdesk-server-ctl init --public-host 127.0.0.1 --internal-ip 127.0.0.1 --signal-port 19099 --turn-port 23478 \
+crossdesk-server-ctl init --public-host 127.0.0.1 --internal-ip 127.0.0.1 --signal-port 19099 \
   --web-port 19098 --min-port 40000 --max-port 40100 --admin-user admin --admin-pass Test.1234 < /dev/null > /tmp/init.log 2>&1 \
   || { cat /tmp/init.log; fail "init 失败"; }
 grep -q "服务器地址 127.0.0.1   端口 19099" /tmp/init.log || { cat /tmp/init.log; fail "init 应输出客户端地址"; }
 [ "$(stat -c '%U %a' /etc/crossdesk-server/settings.env)" = "crossdesk 600" ] || fail "settings.env 应为 crossdesk 600"
+grep -q '^CD_TURN_PORT=3490$' /etc/crossdesk-server/settings.env || fail "默认 TURN 端口应为 3490"
 grep -q '^COTURN_AUTH_SECRET=[0-9a-f]\{64\}$' /etc/crossdesk-server/settings.env || fail "应生成 TURN 密钥"
 crossdesk-server-ctl set signal_port=70000 < /dev/null > /dev/null 2>&1 && fail "非法端口应被拒绝"
 grep -q '^CD_SIGNAL_PORT=19099$' /etc/crossdesk-server/settings.env || fail "拒绝后配置不应改变"
@@ -58,7 +59,8 @@ echo "== 3. 以 crossdesk 用户前台运行"
 runuser -u crossdesk -- crossdesk-server-ctl run > /tmp/run.log 2>&1 &
 RUNPID=$!
 wait_listen 19099 t || fail "信令端口 19099 没有监听"
-wait_listen 23478 u || fail "TURN 端口 23478/udp 没有监听"
+wait_listen 3490 u || fail "TURN 端口 3490/udp 没有监听"
+wait_listen 3490 t || fail "TURN 端口 3490/tcp 没有监听"
 wait_listen 19098 t || fail "Web 控制端端口 19098 没有监听"
 need_ldso="$(printf '%s\n2.36\n' "$glibc" | sort -V | head -1)"
 if [ "$need_ldso" != 2.36 ]; then
@@ -76,6 +78,7 @@ echo "$resp" | head -1 | grep -q " 200" || { echo "$resp" | head -5; fail "管�
 echo "$resp" | grep -qi '^set-cookie: cd_admin_session=' || fail "登录应下发会话 cookie"
 js="$(curl -sf --cacert /tmp/ca.crt https://127.0.0.1:19098/config.js)" || fail "Web 控制端 config.js 取不到"
 echo "$js" | grep -q 'wss://127.0.0.1:19099' || fail "config.js 应指向 wss://127.0.0.1:19099：$js"
+echo "$js" | grep -Fq 'stun:127.0.0.1:3490' || fail "config.js 应使用默认 TURN 端口 3490"
 curl -sf --cacert /tmp/ca.crt https://127.0.0.1:19098/ | grep -qi '<html' || fail "Web 控制端首页取不到"
 grep -Fq 'id="access-token"' /opt/crossdesk-server/share/web-client/index.html || fail "安装的 Web 控制端缺少访问令牌输入框"
 code="$(curl -s -o /dev/null -w '%{http_code}' --cacert /tmp/ca.crt https://127.0.0.1:19098/assets/)"
@@ -155,7 +158,7 @@ crossdesk-server-ctl set allow_tokenless=off turn_total_mbps=50 < /dev/null > /t
 grep -q "服务已重启" /tmp/set-tokenless.log || { cat /tmp/set-tokenless.log; fail "set 后应重启服务"; }
 sleep 3
 wait_listen 19099 t || fail "重启后信令端口没有监听"
-wait_listen 23478 u || fail "重启后 TURN 端口没有监听"
+wait_listen 3490 u || fail "重启后 TURN 端口没有监听"
 ps -u crossdesk -o args= | grep -E '(^|/)turnserver ' | grep -q -- '--bps-capacity=6250000' || fail "turnserver 没带总带宽限制"
 
 echo "== 6. SIGTERM：前台 run 停掉全部进程后以 0 退出"

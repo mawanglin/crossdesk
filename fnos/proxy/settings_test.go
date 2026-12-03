@@ -10,12 +10,12 @@ import (
 
 func TestParseSettingsIgnoresCommentsAndBlankLines(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.env")
-	os.WriteFile(p, []byte("# c\n\nCD_SIGNAL_PORT=9099\nCD_PUBLIC_HOST=nas.example.com\n"), 0o600)
+	os.WriteFile(p, []byte("# c\n\nCD_SIGNAL_PORT=9099\nCD_PUBLIC_HOST=nas.example.com\nCD_TURN_PORT=3478\n"), 0o600)
 	m, err := ParseSettings(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["CD_SIGNAL_PORT"] != "9099" || m["CD_PUBLIC_HOST"] != "nas.example.com" {
+	if m["CD_SIGNAL_PORT"] != "9099" || m["CD_PUBLIC_HOST"] != "nas.example.com" || m["CD_TURN_PORT"] != "3478" {
 		t.Fatalf("got %v", m)
 	}
 }
@@ -134,7 +134,7 @@ func TestWriteSettingsRoundTripsThroughBash(t *testing.T) {
 func TestValidateSignalAndTurnPortConflicts(t *testing.T) {
 	cur := DefaultSettings()
 	cases := []map[string]string{
-		{"CD_SIGNAL_PORT": "3478"},                     // 与 TURN 相同
+		{"CD_SIGNAL_PORT": "3490"},                     // 与默认 TURN 相同
 		{"CD_SIGNAL_PORT": "55000"},                    // 落在媒体范围
 		{"CD_TURN_PORT": "50000"},                      // 范围起点
 		{"CD_TURN_PORT": "60000"},                      // 范围终点
