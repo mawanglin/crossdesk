@@ -1,6 +1,7 @@
 [submodule "deps/submodules/minirtc"]
 	path = deps/submodules/minirtc
-	url = https://github.com/kunkundi/minirtc.git
+	url = https://github.com/mawanglin/minirtc.git
+	branch = cob
 [submodule "fnos/upstream/crossdesk-server"]
 	path = fnos/upstream/crossdesk-server
 	url = https://github.com/kunkundi/crossdesk-server.git
