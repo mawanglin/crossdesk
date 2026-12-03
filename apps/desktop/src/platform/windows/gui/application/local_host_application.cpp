@@ -24,7 +24,7 @@ TrustedDevices::Device ReadDevice(const Json& message) {
 }
 auto ServerSettings(const ConfigCenter& config) {
   return std::tuple(config.IsSelfHosted(), config.GetSignalServerHost(),
-                    config.GetSignalServerPort());
+                    config.GetSignalServerPort(), config.GetAccessToken());
 }
 }  // namespace
 
@@ -309,6 +309,7 @@ void GuiApplication::TickLocalHost() {
           const bool target_matches = !register_device ||
               (message.at("device") == std::string(client_id_) &&
                message.at("server") == config_center_->GetSignalServerHost() &&
+               message.value("token", std::string()) == config_center_->GetAccessToken() &&
                message.at("port") == config_center_->GetSignalServerPort());
           const bool accepted = target_matches && !HasActiveSession() &&
                                 ForceSignalReconnect(register_device) == 0;

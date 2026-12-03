@@ -665,7 +665,7 @@ void SettingsManager::PersistSelfHostedIdentity(const char *client_id) {
 }
 
 std::filesystem::path SettingsManager::ConfiguredHistoryDirectory() const {
-  const auto [_, address, port] = GetSignalServerSettings(*owner_.config_center_);
+  const auto [_, address, port, token] = GetSignalServerSettings(*owner_.config_center_);
   return std::filesystem::path(owner_.cache_path_) / "recent_servers" /
          Thumbnail::Digest(HistoryServerEndpoint(address, port));
 }

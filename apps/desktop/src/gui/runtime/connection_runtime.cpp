@@ -333,6 +333,7 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
       message["op"] = "register_device";
       message["device"] = std::string(client_id_);
       message["server"] = config_center_->GetSignalServerHost();
+      message["token"] = config_center_->GetAccessToken();
       message["port"] = config_center_->GetSignalServerPort();
     }
     if (!SendLocalHostCommand(std::move(message))) {

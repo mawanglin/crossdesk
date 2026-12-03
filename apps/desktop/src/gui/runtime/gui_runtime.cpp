@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -341,6 +342,9 @@ int GuiRuntime::CreateConnectionPeer() {
   strncpy((char *)params_.signal_server_ip, signal_server_ip.c_str(),
           sizeof(params_.signal_server_ip) - 1);
   params_.signal_server_ip[sizeof(params_.signal_server_ip) - 1] = '\0';
+  const std::string access_token =
+      config_center_->IsSelfHosted() ? config_center_->GetAccessToken() : std::string();
+  std::snprintf(params_.access_token, sizeof(params_.access_token), "%s", access_token.c_str());
   params_.signal_server_port = signal_server_port;
   // MiniRTC selects the available hardware backend and falls back to software.
   params_.hardware_acceleration = true;

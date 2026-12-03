@@ -214,6 +214,8 @@ int ConfigCenter::Load() {
   } else {
     signal_server_host_ = "";
   }
+  const std::string token = ini_->GetValue(section_, "signal_server_token", "");
+  access_token_ = ValidAccessToken(token) ? token : std::string();
   const char* signal_server_port_value =
       ini_->GetValue(section_, "signal_server_port", nullptr);
   if (signal_server_port_value != nullptr &&
@@ -355,6 +357,7 @@ int ConfigCenter::Save() {
   // only save when self hosted
   if (enable_self_hosted_) {
     ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+    ini_->SetValue(section_, "signal_server_token", access_token_.c_str());
     ini_->SetLongValue(section_, "signal_server_port",
                       static_cast<long>(signal_server_port_));
   }
@@ -398,6 +401,7 @@ std::string ConfigCenter::ExportSharedHostConfig() const {
   host.SetLongValue(section_, "shared_identity_config_version", 1);
   host.SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
   host.SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+  host.SetValue(section_, "signal_server_token", access_token_.c_str());
   host.SetLongValue(section_, "signal_server_port", signal_server_port_);
   host.SetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   host.SetLongValue(section_, "direct_start_bitrate_bps", direct_start_bitrate_bps_);
@@ -427,6 +431,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
       host.GetLongValue(section_, "shared_identity_config_version", 0) != 1) return -1;
   const bool self_hosted = host.GetBoolValue(section_, "enable_self_hosted", false);
   const std::string server = host.GetValue(section_, "signal_server_host", "");
+  std::string token = host.GetValue(section_, "signal_server_token", "");
+  if (!ValidAccessToken(token)) token.clear();
   const long port = host.GetLongValue(section_, "signal_server_port", 0);
   const long turn = host.GetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   const bool realtime_rc = host.GetBoolValue(section_, "desktop_realtime_rate_control",
@@ -448,6 +454,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
        MiniRtcParseSignalServerAddress(server.data(), server.size(), &address) != 0))) return -1;
   if (StoreValues({{"enable_self_hosted", self_hosted ? "true" : "false"},
                    {"signal_server_host", server}, {"signal_server_port", std::to_string(port)},
+                   {"signal_server_token", token},
                    {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(static_cast<int>(*format))},
                    {"desktop_realtime_rate_control", realtime_rc ? "true" : "false"},
                    {"direct_start_bitrate_bps", std::to_string(direct_bps)},
@@ -461,6 +468,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   }
   enable_self_hosted_ = self_hosted;
   signal_server_host_ = server;
+  access_token_ = token;
   signal_server_port_ = static_cast<int>(port);
   turn_mode_ = static_cast<TURN_MODE>(turn);
   direct_start_bitrate_bps_ = direct_bps;
@@ -542,12 +550,31 @@ int ConfigCenter::SetForceRelay(bool force_relay) {
                                                      : TURN_MODE::FORCE_UDP);
 }
 
+bool ConfigCenter::ValidAccessToken(const std::string& token) {
+  if (token.size() > 127) return false;
+  for (unsigned char c : token) {
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+  }
+  return true;
+}
+
+int ConfigCenter::SetAccessToken(const std::string& token) {
+  if (!ValidAccessToken(token)) return -1;
+  if (StoreValues({{"signal_server_token", token}}) != 0) return -1;
+  access_token_ = token;
+  return 0;
+}
+
+std::string ConfigCenter::GetAccessToken() const { return access_token_; }
+
 int ConfigCenter::SetServerHost(const std::string& host) {
   MiniRtcSignalServerAddress address{};
   if (MiniRtcParseSignalServerAddress(host.data(), host.size(), &address) != 0) return -1;
   if (address.port) return SetServerEndpoint(host, address.port);
   const auto normalized = std::string(address.host) + address.target;
-  if (StoreValues({{"signal_server_host", normalized}}) != 0) return -1;
+  if (StoreValues({{"signal_server_host", normalized},
+                   {"signal_server_token", access_token_}}) != 0) return -1;
   signal_server_host_ = normalized;
   return 0;
 }
@@ -559,7 +586,8 @@ int ConfigCenter::SetServerEndpoint(const std::string& host, int port) {
   if (port < 1 || port > 65535) return -1;
   const auto normalized = std::string(address.host) + address.target;
   if (StoreValues({{"signal_server_host", normalized},
-                   {"signal_server_port", std::to_string(port)}}) != 0) return -1;
+                   {"signal_server_port", std::to_string(port)},
+                   {"signal_server_token", access_token_}}) != 0) return -1;
   signal_server_host_ = normalized;
   signal_server_port_ = port;
   return 0;

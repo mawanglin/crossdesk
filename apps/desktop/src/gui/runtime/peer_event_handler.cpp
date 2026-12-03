@@ -240,6 +240,11 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       runtime->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalConnected == status) {
       runtime->signal_connected_ = true;
+#if defined(__linux__) && !defined(__OHOS__)
+      if (HeadlessConsole::Instance().active()) {
+        HeadlessConsole::Instance().SetUnauthorized(false);
+      }
+#endif
       runtime->need_to_send_recent_connections_ = true;
       LOG_INFO("Connected to signal server");
       SendClientInfo(runtime->peer_, client_id);
@@ -268,6 +273,14 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       runtime->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalTlsCertError == status) {
       runtime->signal_connected_ = false;
+    } else if (MiniRtcSignalStatus::MiniRtcSignalUnauthorized == status) {
+      runtime->signal_connected_ = false;
+      LOG_WARN("Signaling server rejected the access token");
+#if defined(__linux__) && !defined(__OHOS__)
+      if (HeadlessConsole::Instance().active()) {
+        HeadlessConsole::Instance().SetUnauthorized(true);
+      }
+#endif
     }
   } else {
     if (client_id.rfind("C-", 0) != 0) {
@@ -294,6 +307,9 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       props->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalTlsCertError == status) {
       props->signal_connected_ = false;
+    } else if (MiniRtcSignalStatus::MiniRtcSignalUnauthorized == status) {
+      props->signal_connected_ = false;
+      LOG_WARN("Signaling server rejected the access token");
     }
   }
 }

@@ -7,6 +7,7 @@
 #ifndef _HEADLESS_CONSOLE_H_
 #define _HEADLESS_CONSOLE_H_
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -26,6 +27,7 @@ class HeadlessConsole {
               const std::filesystem::path& config_file = {});
   bool active() const { return output_ >= 0; }
   const std::string& diagnostic_path() const { return diagnostic_path_; }
+  void SetUnauthorized(bool value) { unauthorized_ = value; }
   void SetIdentity(const std::string& identity);
   void Notify(const std::string& message);
   const std::string& Text(const char* key) const;
@@ -63,6 +65,7 @@ class HeadlessConsole {
   std::string password_;
   std::string displayed_id_;
   std::string displayed_password_;
+  std::atomic<bool> unauthorized_{false};
   bool displayed_connected_ = false;
   bool displayed_ = false;
   int language_ = 0;
