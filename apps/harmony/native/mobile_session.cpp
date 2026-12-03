@@ -235,6 +235,7 @@ class MobileSession {
   MiniRtcParams Parameters(bool controller) {
     MiniRtcParams p{};
     std::snprintf(p.signal_server_ip,sizeof(p.signal_server_ip),"%s",server_.c_str());
+    std::snprintf(p.access_token,sizeof(p.access_token),"%s",token_.c_str());
     std::snprintf(p.log_path,sizeof(p.log_path),"%s",logs_.c_str());
     p.signal_server_port = port_; p.enable_srtp = true; p.turn_mode = MiniRtcTurnAutoUdpTcp;
     p.video_content_type = MiniRtcVideoContentType::ScreenContent; p.video_quality = MiniRtcVideoQualityMedium; p.video_frame_rate = 30;
@@ -298,6 +299,7 @@ class MobileSession {
       Stop(); session_=v.at("session").get<uint64_t>();
       trust_=std::make_unique<mobile_controller::DeviceTrustIdentity>(v.at("trustKey").get_ref<const std::string&>());
       server_=v.at("server").get<std::string>(); port_=v.at("port").get<int>();
+      token_=v.value("token","");
       logs_=v.at("logs").get<std::string>(); login_=v.value("identity",""); version_=v.value("version","0.1.0");
       const auto roots=v.at("certificates").get<std::string>(); directory_=v.at("directory").get<std::string>();
       preview_directory_=v.at("previewDirectory").get<std::string>();
@@ -503,6 +505,7 @@ class MobileSession {
   mobile_controller::DirectConnection direct_;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust_;
   std::string server_,logs_,login_,controller_login_,remote_,directory_,preview_directory_,preview_path_,version_;
+  std::string token_;
   std::vector<DisplayResolutionPreference> preferred_display_resolutions_;
   int port_=9099,signal_status_=-1;
   uint64_t signal_generation_=0;

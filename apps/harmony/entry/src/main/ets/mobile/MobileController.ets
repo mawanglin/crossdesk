@@ -18,6 +18,7 @@ interface Command {
   displayResolutions?: ResolutionPreference[];
   displayId?: number; displayKey?: string; width?: number; height?: number;
   op: string; session?: number; connection?: number; server?: string; port?: number; identity?: string;
+  token?: string;
   logs?: string; certificates?: string; directory?: string; previewDirectory?: string; remote?: string; password?: string; expectedKey?: string; saved?: boolean; version?: string;
   id?: string; x?: number; y?: number; flag?: number; scroll?: number; code?: number; down?: boolean;
   index?: number; muted?: boolean; visible?: boolean; text?: string; message?: Object; quality?: number; frameRate?: number;
@@ -52,6 +53,7 @@ export class MobileState {
   notice: string = '';
   server: string = 'api.crossdesk.cn';
   port: string = '9099';
+  token: string = '';
   remote: string = '';
   password: string = '';
   remember: boolean = false;
@@ -167,6 +169,7 @@ export class MobileController {
       (key: string, value: string) => this.store.put(key, value));
     this.state.consent = this.store.flag('consent'); this.state.server = this.store.text('server', 'api.crossdesk.cn');
     this.state.port = this.store.text('port', '9099'); this.state.remote = this.store.text('lastRemote');
+    this.state.token = this.store.text('token', '');
     this.state.relative = this.store.flag('relative', true); this.state.videoPreference = this.store.number('videoPreference', 1);
     this.state.autoLandscape = this.store.flag('autoLandscape', false);
     this.state.previews = this.store.flag('previews');
@@ -230,6 +233,7 @@ export class MobileController {
       if (session !== this.session || !this.foreground || !this.state.consent) return;
       this.state.signalText = tr("正在连接…"); this.state.signal = 0; this.started = true;
       this.send({ op: 'start', session: session, server: this.state.server, port: Number(this.state.port), identity: identity,
+        token: this.state.token,
         trustKey: trustKey, logs: this.context.cacheDir, certificates: '/etc/security/certificates', directory: this.store.directory,
         previewDirectory: this.store.previewDirectory, version: this.state.version });
       this.joinIfReady();
@@ -247,13 +251,17 @@ export class MobileController {
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false;
   }
   reconnect(): void { if (!this.state.consent) { this.state.modal = 'consent'; return; } this.stopSignal(); this.ensureSignal(); }
-  saveSettings(server: string, port: string): void {
+  saveSettings(server: string, port: string, token: string = ''): void {
     server = server.trim(); const number = Number(port);
     if (!server || server.length > 253 || /[\s/@?#]/.test(server) || !Number.isInteger(number) || number < 1 || number > 65535) {
       this.toast(tr("请输入有效的服务器地址和端口")); return;
     }
-    const changed = server !== this.state.server || port !== this.state.port;
+    if (!/^[A-Za-z0-9_-]{0,127}$/.test(token)) {
+      this.toast(tr("访问令牌无效或缺失，请在设置里检查")); return;
+    }
+    const changed = server !== this.state.server || port !== this.state.port || token !== this.state.token;
     this.store.put('server', server); this.store.put('port', port); this.state.server = server; this.state.port = port;
+    this.store.put('token', token); this.state.token = token;
     if (changed) { this.state.recentFilter = undefined; this.end(''); this.stopSignal(); this.inbox.reset(); this.history(); this.ensureSignal(); }
     this.navigate('settings');
   }
@@ -576,7 +584,8 @@ export class MobileController {
     } else if (e.type === 'signal' && !e.controller) {
       if (e.generation !== this.signalGeneration) { this.signalGeneration = e.generation ?? -1; this.presence.connect(false, this.now()); this.inbox.connect(false); }
       this.state.signal = e.status ?? -1; this.state.identity = e.id || this.state.identity;
-      const labels = [tr("正在连接…"), tr("已连接"), tr("连接失败"), tr("服务器已断开"), tr("正在重连…"), tr("服务器已断开"), tr("服务器证书校验失败")];
+      const labels = [tr("正在连接…"), tr("已连接"), tr("连接失败"), tr("服务器已断开"), tr("正在重连…"), tr("服务器已断开"),
+        tr("服务器证书校验失败"), tr("访问令牌无效或缺失，请在设置里检查")];
       this.state.signalText = labels[this.state.signal] ?? tr("未连接"); this.presence.connect(this.state.signal === 1, this.now()); this.configureInbox(); this.joinIfReady();
     } else if (e.type === 'signalMessage' && e.generation === this.signalGeneration && e.message) {
       const type = (e.message as SignalType).type;

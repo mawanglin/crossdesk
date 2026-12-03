@@ -26,6 +26,7 @@ struct Mobile {
   @State private privacyText: string = '';
   @State private editingServer: string = '';
   @State private editingPort: string = '';
+  @State private editingToken: string = '';
   @State private showPassword: boolean = false;
   @State private accepted: boolean = false;
   @State private recentId: string = '';
@@ -60,7 +61,8 @@ struct Mobile {
   private navigate(page: string): void {
     if (page === 'settings') {
       this.editingServer = this.state.server; this.editingPort = this.state.port;
-      this.customServer = this.state.server !== 'api.crossdesk.cn' || this.state.port !== '9099';
+      this.editingToken = this.state.token;
+      this.customServer = this.state.server !== 'api.crossdesk.cn' || this.state.port !== '9099' || this.state.token !== '';
       this.previewToggle = this.state.previews;
     }
     this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseInOut }, () => this.controller?.navigate(page));
@@ -92,8 +94,9 @@ struct Mobile {
   }
   private openAnnouncement(item: AnnouncementItem): void { this.controller?.inbox.markRead(item); this.state.announcement = item; this.navigate('announcement'); }
   private saveServer(): boolean {
-    this.controller?.saveSettings(this.editingServer, this.editingPort);
-    const saved = this.state.server === this.editingServer.trim() && this.state.port === this.editingPort;
+    this.controller?.saveSettings(this.editingServer, this.editingPort, this.editingToken);
+    const saved = this.state.server === this.editingServer.trim() && this.state.port === this.editingPort &&
+      this.state.token === this.editingToken;
     if (saved) this.serverExpanded = false;
     return saved;
   }
@@ -293,16 +296,21 @@ struct Mobile {
       }
     }.padding(16).width('100%').height('100%').backgroundColor(Color.White).borderRadius(18).border({ width: 0.5, color: MobileTheme.line })
   }
+  private signalColor(): string {
+    if (this.state.signal === 6 || this.state.signal === 7) return MobileTheme.red;
+    return this.state.signal === 1 ? MobileTheme.green : MobileTheme.secondary;
+  }
   @Builder
   Home() {
     Column() {
       Row({ space: 12 }) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
-            Row() {}.width(6).height(6).borderRadius(3).backgroundColor(this.state.signal === 1 ? MobileTheme.green : MobileTheme.secondary)
-            Text(this.state.signalText).fontSize(12).fontWeight(600).fontColor(this.state.signal === 1 ? MobileTheme.green : MobileTheme.secondary)
+            Row() {}.width(6).height(6).borderRadius(3).backgroundColor(this.signalColor())
+            Text(this.state.signalText).fontSize(12).fontWeight(600).fontColor(this.signalColor())
           }
-        }.padding({ left: 11, right: 11 }).height(34).backgroundColor(Color.White).borderRadius(17).onClick(() => this.controller?.reconnect())
+        }.padding({ left: 11, right: 11, top: 4, bottom: 4 }).constraintSize({ minHeight: 34 }).flexShrink(1)
+          .backgroundColor(Color.White).borderRadius(17).onClick(() => this.controller?.reconnect())
         Blank()
         Stack({ alignContent: Alignment.TopEnd }) {
           MobileIconButton({ icon: 'envelope', label: tr("通知公告"), action: () => this.navigate('announcements') })
@@ -378,7 +386,10 @@ struct Mobile {
             Text(tr("使用自定义服务器")).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.customServer }).selectedColor(MobileTheme.green).onChange((value: boolean) => {
               this.customServer = value;
-              if (!value) { this.editingServer = 'api.crossdesk.cn'; this.editingPort = '9099'; this.controller?.saveSettings(this.editingServer, this.editingPort); }
+              if (!value) {
+                this.editingServer = 'api.crossdesk.cn'; this.editingPort = '9099'; this.editingToken = '';
+                this.controller?.saveSettings(this.editingServer, this.editingPort, this.editingToken);
+              }
             }).accessibilityText(tr("使用自定义服务器"))
           }.padding({ left: 16, right: 16, top: 8, bottom: 8 }).width('100%')
           if (this.customServer) {
@@ -387,6 +398,8 @@ struct Mobile {
                 .backgroundColor(MobileTheme.background).onChange((v: string) => this.editingServer = v)
               TextInput({ text: this.editingPort, placeholder: tr("服务器端口") }).fontSize(17).height(48).borderRadius(12)
                 .backgroundColor(MobileTheme.background).type(InputType.Number).onChange((v: string) => this.editingPort = v)
+              TextInput({ text: this.editingToken, placeholder: tr("访问令牌（可选）") }).fontSize(17).height(48).borderRadius(12)
+                .backgroundColor(MobileTheme.background).type(InputType.Password).onChange((v: string) => this.editingToken = v)
               this.Action(tr("完成"), () => { this.saveServer(); })
             }.padding({ left: 12, right: 12, bottom: 12 }).width('100%')
           }
