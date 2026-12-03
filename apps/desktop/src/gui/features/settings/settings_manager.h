@@ -2,6 +2,7 @@
 #define CROSSDESK_GUI_SETTINGS_MANAGER_H_
 
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <memory>
 #include <optional>
@@ -45,6 +46,9 @@ public:
   // callbacks are matched against the identity used by the replacement peer.
   bool ActivateCachedPublicIdentity();
   void PersistSelfHostedIdentity(const char *client_id);
+#if defined(__linux__) && !defined(__OHOS__)
+  bool ForgetSelfHostedIdentity();
+#endif
 
   // Password rotation is deliberately persisted in two phases. The active
   // credential remains usable while the pending credential records the value
@@ -77,6 +81,13 @@ private:
   bool ReadV3Locked();
   bool ReadV2Locked();
   void ActivateIdentity(const char *identity, bool self_hosted);
+#if defined(__linux__) && !defined(__OHOS__)
+  void LoadSelfHostedIdentities();
+  bool SaveSelfHostedIdentities() const;
+  std::string SelfHostedEndpoint() const;
+  std::map<std::string, std::string> self_hosted_identities_;
+  std::string active_self_hosted_endpoint_;
+#endif
 
   GuiRuntime &owner_;
   CacheV1 cache_v1_{};

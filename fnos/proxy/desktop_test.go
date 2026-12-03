@@ -162,3 +162,37 @@ func TestDesktopInfoTokenOnlyForAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopReregisterRequiresAdminAndCustomServer(t *testing.T) {
+	api, _, _ := newTestDesktop(t)
+	request := func(admin bool) int {
+		return doReq(api, "POST", "/status/api/action", `{"action":"reregister"}`, admin).Code
+	}
+	if status := request(false); status != 403 {
+		t.Fatalf("non-admin status = %d", status)
+	}
+	if status := request(true); status != 409 {
+		t.Fatalf("official server status = %d", status)
+	}
+	if err := os.WriteFile(api.SettingsFile, []byte("CDD_SERVER=custom\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status := request(true); status != 503 {
+		t.Fatalf("unavailable console status = %d", status)
+	}
+	if err := syscall.Mkfifo(api.ConsoleFIFO, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fifo, err := os.OpenFile(api.ConsoleFIFO, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fifo.Close()
+	if status := request(true); status != 200 {
+		t.Fatalf("reregister status = %d", status)
+	}
+	line, err := bufio.NewReader(fifo).ReadString('\n')
+	if err != nil || line != "reregister confirm\n" {
+		t.Fatalf("console command = %q, error = %v", line, err)
+	}
+}

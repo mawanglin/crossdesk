@@ -28,6 +28,7 @@ async function load() {
   $("cpwd").textContent = info.isAdmin ? (c.password || "等待分配") : "仅管理员可见";
   $("server-line").textContent = "当前服务器：" + (s.CDD_SERVER === "custom" ? `${s.CDD_HOST}:${s.CDD_PORT}` : "官方服务器");
   const st = info.state || "stopped";
+  $("btn-reregister").hidden = !info.isAdmin || s.CDD_SERVER !== "custom" || st !== "running" || c.online;
   $("state").textContent = "桌面：" + (st.startsWith("failed:") ? `异常退出（退出码 ${st.slice(7)}）` : STATE[st] || st);
   const b = $("badge");
   if (st.startsWith("failed:")) { b.textContent = "异常"; b.className = "badge bad"; }
@@ -68,6 +69,12 @@ for (const a of ["start", "stop", "restart"]) {
     return post("api/action", { action: a });
   }));
 }
+$("btn-reregister").addEventListener("click", act(() => {
+  if (!confirm("是否清除当前自建服务器的本机设备身份并重新注册？设备 ID 和连接密码可能会变化。")) {
+    return Promise.resolve({ ok: "已取消" });
+  }
+  return post("api/action", { action: "reregister" });
+}));
 $("copy").addEventListener("click", async () => {
   const text = `设备 ID：${$("cid").textContent}  密码：${$("cpwd").textContent}`;
   try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败，请手动复制", true); }

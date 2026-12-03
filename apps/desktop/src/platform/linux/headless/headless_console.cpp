@@ -151,10 +151,12 @@ void HeadlessConsole::SetLanguage(int language) {
 
 void HeadlessConsole::BindSettings(ConfigCenter* config,
                                    std::function<bool()> connection_busy,
-                                   std::function<void(SettingEffect)> applied) {
+                                   std::function<void(SettingEffect)> applied,
+                                   std::function<bool()> reregister) {
   config_ = config;
   connection_busy_ = std::move(connection_busy);
   settings_applied_ = std::move(applied);
+  reregister_ = std::move(reregister);
   if (config_) SetLanguage(static_cast<int>(config_->GetLanguage()));
 }
 
@@ -269,6 +271,16 @@ void HeadlessConsole::Command(
     input_closed_ = true;
     NotifyKey("console_quitting");
     quit();
+    return;
+  }
+  if (line == "reregister confirm") {
+    if (connected || (connection_busy_ && connection_busy_()) ||
+        !reregister_ || !reregister_()) {
+      NotifyKey("console_settings_unavailable");
+    } else {
+      SetIdentity({});
+      NotifyKey("console_settings_reconnect");
+    }
     return;
   }
   if (SettingsCommand(line)) return;

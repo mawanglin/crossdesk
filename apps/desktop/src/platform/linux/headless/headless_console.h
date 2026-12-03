@@ -34,7 +34,8 @@ class HeadlessConsole {
   void NotifyKey(const char* key);
   void SetLanguage(int language);
   void BindSettings(ConfigCenter* config, std::function<bool()> connection_busy,
-                    std::function<void(SettingEffect)> applied);
+                    std::function<void(SettingEffect)> applied,
+                    std::function<bool()> reregister = {});
   void Poll(bool connected, const std::function<void(const std::string&)>& password,
             const std::function<void()>& random_password,
             const std::function<void()>& quit);
@@ -73,6 +74,7 @@ class HeadlessConsole {
   ConfigCenter* config_ = nullptr;
   std::function<bool()> connection_busy_;
   std::function<void(SettingEffect)> settings_applied_;
+  std::function<bool()> reregister_;
   bool settings_menu_ = false;
   std::string selected_setting_;
 };

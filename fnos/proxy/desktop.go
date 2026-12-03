@@ -245,6 +245,28 @@ func (a *DesktopAPI) action(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Action {
 	case "start", "stop", "restart":
+	case "reregister":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		settings, err := ParseSettings(a.SettingsFile)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if settings["CDD_SERVER"] != "custom" {
+			writeJSON(w, 409, map[string]string{"error": "仅自建服务器支持重新注册"})
+			return
+		}
+		if err := a.ConsoleSend("reregister confirm"); err != nil {
+			code := 500
+			if errors.Is(err, errNoConsole) {
+				code = 503
+			}
+			writeJSON(w, code, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"ok": "已请求重新注册，请查看设备状态"})
+		return
 	default:
 		writeJSON(w, 400, map[string]string{"error": "不支持的操作"})
 		return

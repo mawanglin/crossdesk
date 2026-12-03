@@ -248,6 +248,65 @@ bool WriteFileAtomically(const std::filesystem::path &target,
 
 SettingsManager::SettingsManager(GuiRuntime &owner) : owner_(owner) {}
 
+#if defined(__linux__) && !defined(__OHOS__)
+std::string SettingsManager::SelfHostedEndpoint() const {
+  const auto address = owner_.config_center_->GetSignalServerHost();
+  if (address.empty()) return {};
+  // Older FPKs embedded the access token in the address query.
+  return Thumbnail::Digest(HistoryServerEndpoint(
+      address.substr(0, address.find('?')),
+      owner_.config_center_->GetSignalServerPort()));
+}
+
+bool SettingsManager::SaveSelfHostedIdentities() const {
+  const auto data = nlohmann::json(self_hosted_identities_).dump();
+  return WriteFileAtomically(owner_.cache_path_ + "/self_hosted_identities.json",
+                             data.data(), data.size());
+}
+
+void SettingsManager::LoadSelfHostedIdentities() {
+  const auto path = std::filesystem::path(owner_.cache_path_) /
+                    "self_hosted_identities.json";
+  std::error_code error;
+  const auto status = std::filesystem::symlink_status(path, error);
+  if (error && error != std::errc::no_such_file_or_directory)
+    CacheReadError(path, error.value());
+  if (status.type() != std::filesystem::file_type::not_found) {
+    if (!RestrictCachePermissions(path)) CacheReadError(path, EACCES);
+    std::ifstream file(path);
+    const auto data = nlohmann::json::parse(file, nullptr, false);
+    if (!data.is_object()) CacheReadError(path, EINVAL);
+    for (const auto &[endpoint, identity] : data.items()) {
+      if (!identity.is_string()) CacheReadError(path, EINVAL);
+      const auto &value = identity.get_ref<const std::string &>();
+      if (value.empty() || value.size() >= sizeof(owner_.self_hosted_id_))
+        CacheReadError(path, EINVAL);
+      self_hosted_identities_.emplace(endpoint, value);
+    }
+    return;
+  }
+  // Migrate once, before launch-time settings can switch to another endpoint.
+  const auto endpoint = SelfHostedEndpoint();
+  if (!endpoint.empty() && owner_.self_hosted_id_[0])
+    self_hosted_identities_.emplace(endpoint, owner_.self_hosted_id_);
+  if (!SaveSelfHostedIdentities()) CacheReadError(path, EIO);
+}
+
+bool SettingsManager::ForgetSelfHostedIdentity() {
+  std::lock_guard lock(cache_mutex_);
+  const auto endpoint = SelfHostedEndpoint();
+  if (!owner_.config_center_->IsSelfHosted() || endpoint.empty() ||
+      cache_v3_.pending_identity[0] != '\0') return false;
+  auto identity = self_hosted_identities_.extract(endpoint);
+  if (!SaveSelfHostedIdentities()) {
+    if (!identity.empty()) self_hosted_identities_.insert(std::move(identity));
+    return false;
+  }
+  ActivateIdentity("", true);
+  return true;
+}
+#endif
+
 bool SettingsManager::ApplyHostIdentity(const std::string& identity, bool self_hosted) {
   if (identity.size() != 16 || identity[9] != '@' ||
       identity.substr(0, 9).find_first_not_of("0123456789") != std::string::npos)
@@ -263,6 +322,20 @@ int SettingsManager::Save() {
 }
 
 int SettingsManager::SaveLocked() {
+#if defined(__linux__) && !defined(__OHOS__)
+  if (!active_self_hosted_endpoint_.empty() && owner_.self_hosted_id_[0]) {
+    auto &saved = self_hosted_identities_[active_self_hosted_endpoint_];
+    if (saved != owner_.self_hosted_id_) {
+      auto previous = saved;
+      saved = owner_.self_hosted_id_;
+      if (!SaveSelfHostedIdentities()) {
+        if (previous.empty()) self_hosted_identities_.erase(active_self_hosted_endpoint_);
+        else saved = std::move(previous);
+        return -1;
+      }
+    }
+  }
+#endif
   CopyString(cache_v2_.client_id_with_password,
              owner_.client_id_with_password_);
   std::memcpy(cache_v2_.key, owner_.aes128_key_, sizeof(owner_.aes128_key_));
@@ -366,6 +439,12 @@ bool SettingsManager::ReadV2Locked() {
 
 std::string SettingsManager::ActiveIdentity() const {
   std::lock_guard<std::mutex> lock(cache_mutex_);
+#if defined(__linux__) && !defined(__OHOS__)
+  if (owner_.config_center_->IsSelfHosted()) {
+    const auto identity = self_hosted_identities_.find(SelfHostedEndpoint());
+    return identity != self_hosted_identities_.end() ? identity->second : std::string{};
+  }
+#endif
   return owner_.config_center_->IsSelfHosted()
              ? cache_v2_.self_hosted_id
              : cache_v2_.client_id_with_password;
@@ -405,6 +484,7 @@ int SettingsManager::Load() {
       // never trigger first-run identity generation or thumbnail deletion.
       if (HasExistingCredentialCache(owner_.cache_path_))
         CacheReadError(owner_.cache_path_, EINVAL);
+      LoadSelfHostedIdentities();
 #else
     std::ifstream cache_v1_file(owner_.cache_path_ + "/secure_cache.enc",
                                 std::ios::binary);
@@ -449,6 +529,9 @@ int SettingsManager::Load() {
     LOG_INFO("Migrated settings from v1 to v3 cache file");
   }
 
+#if defined(__linux__) && !defined(__OHOS__)
+  LoadSelfHostedIdentities();
+#endif
   lock.unlock();
 
   ActivateCachedPublicIdentity();
@@ -487,6 +570,17 @@ int SettingsManager::Load() {
 
 bool SettingsManager::LoadCachedSelfHostedIdentity() {
   std::lock_guard<std::mutex> lock(cache_mutex_);
+#if defined(__linux__) && !defined(__OHOS__)
+  if (!ReadV3Locked()) ReadV2Locked();
+  active_self_hosted_endpoint_ = SelfHostedEndpoint();
+  const auto identity = self_hosted_identities_.find(active_self_hosted_endpoint_);
+  if (identity != self_hosted_identities_.end()) {
+    ActivateIdentity(identity->second.c_str(), true);
+    return true;
+  }
+  ActivateIdentity("", true);
+  return false;
+#else
   if ((!ReadV3Locked() && !ReadV2Locked()) ||
       cache_v2_.self_hosted_id[0] == '\0') {
     std::memset(owner_.self_hosted_id_, 0, sizeof(owner_.self_hosted_id_));
@@ -507,6 +601,7 @@ bool SettingsManager::LoadCachedSelfHostedIdentity() {
     CopyString(owner_.password_saved_, at_pos + 1);
   }
   return true;
+#endif
 }
 
 bool SettingsManager::ActivateCachedPublicIdentity() {

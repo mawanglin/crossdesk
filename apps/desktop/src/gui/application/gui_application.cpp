@@ -1369,6 +1369,10 @@ int GuiApplication::Run(bool login_launch) {
         return HasActiveSession() || password_change_pending_ || credential_recovery_in_progress_;
       }, [this](SettingEffect effect) {
         ApplySettingsFromConfig(effect == SettingEffect::reconnect);
+      }, [this] {
+        if (!settings_.ForgetSelfHostedIdentity()) return false;
+        ApplySettingsFromConfig(true);
+        return true;
       });
 #endif
 #ifdef __APPLE__
