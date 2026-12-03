@@ -1,0 +1,157 @@
+diff --git a/index.html b/index.html
+index 1311671..3891907 100644
+--- a/index.html
++++ b/index.html
+@@ -137,6 +137,17 @@
+                   required
+                 />
+               </div>
++              <div class="option">
++                <label for="access-token">访问令牌（可选）</label>
++                <input
++                  id="access-token"
++                  type="password"
++                  value=""
++                  placeholder="自托管服务器发放的令牌，没有可不填"
++                  autocomplete="off"
++                  maxlength="127"
++                />
++              </div>
+               <p
+                 id="connection-feedback"
+                 class="connection-feedback"
+diff --git a/web_client.js b/web_client.js
+index 8907a7f..0a7ea57 100644
+--- a/web_client.js
++++ b/web_client.js
+@@ -7,6 +7,7 @@ const elements = {
+   connectionForm: document.getElementById("connection-form"),
+   transmissionIdInput: document.getElementById("transmission-id"),
+   transmissionPwdInput: document.getElementById("transmission-pwd"),
++  accessTokenInput: document.getElementById("access-token"),
+   connectionFeedback: document.getElementById("connection-feedback"),
+   displaySelect: document.getElementById("display-id"),
+   connectBtn: document.getElementById("connect"),
+@@ -52,6 +53,26 @@ const DEFAULT_CONFIG = {
+ };
+ const CONFIG = Object.assign({}, DEFAULT_CONFIG, window.CROSSDESK_CONFIG || {});
+ 
++const ACCESS_TOKEN_KEY = "crossdesk.accessToken";
++const ACCESS_TOKEN_PATTERN = /^[A-Za-z0-9_-]{0,127}$/;
++const TOKEN_SUSPECT_FAILURES = 3;
++let preOpenFailures = 0;
++let tokenSuspected = false;
++
++function loadAccessToken() {
++  try {
++    const value = window.localStorage?.getItem(ACCESS_TOKEN_KEY) || "";
++    return ACCESS_TOKEN_PATTERN.test(value) ? value : "";
++  } catch (err) { return ""; }
++}
++
++function signalingUrlWithToken(base, token) {
++  if (!token) return base;
++  const url = new URL(base, document.baseURI);
++  url.searchParams.set("token", token);
++  return url.toString();
++}
++
+ const control = window.CrossDeskControl;
+ const turnCredentials = window.CrossDeskTurnCredentials;
+ let pc = null;
+@@ -899,7 +920,7 @@ function updateConnectAvailability() {
+     signalingConnectionState === SignalingConnectionState.connected &&
+     isLoggedIn &&
+     isConnectionFormValid();
+-  enableConnectButton(canConnect);
++  enableConnectButton(canConnect || tokenSuspected);
+   if (elements.connectBtn && !connectHintTimer) {
+     elements.connectBtn.textContent = CONNECT_BUTTON_DEFAULT_TEXT;
+   }
+@@ -974,7 +995,7 @@ function connectSignaling(isReconnect = false) {
+ 
+   let socket;
+   try {
+-    socket = new WebSocket(CONFIG.signalingUrl);
++    socket = new WebSocket(signalingUrlWithToken(CONFIG.signalingUrl, loadAccessToken()));
+   } catch (err) {
+     console.error("Failed to create signaling websocket", err);
+     scheduleReconnect("socket_create_failed");
+@@ -1004,6 +1025,9 @@ function connectSignaling(isReconnect = false) {
+ 
+   socket.addEventListener("open", () => {
+     if (socket !== websocket) return;
++    socket.crossdeskOpened = true;
++    preOpenFailures = 0;
++    tokenSuspected = false;
+     setSignalingConnectionState(SignalingConnectionState.connected);
+     sendLogin();
+     startHeartbeat();
+@@ -1013,6 +1037,18 @@ function connectSignaling(isReconnect = false) {
+     if (socket !== websocket) return;
+     websocket = null;
+     stopHeartbeat();
++    if (!socket.crossdeskOpened && ++preOpenFailures >= TOKEN_SUSPECT_FAILURES) {
++      tokenSuspected = true;
++      loginRejected = true;
++      // error 事件可能已安排重连。
++      if (reconnectTimer) {
++        clearTimeout(reconnectTimer);
++        reconnectTimer = null;
++      }
++      setSignalingConnectionState(SignalingConnectionState.disconnected);
++      setConnectionFeedback("无法连接服务器：访问令牌可能无效、已吊销或未填写，也可能是网络问题。请检查访问令牌后点击连接重试。", "error");
++      return;
++    }
+     scheduleReconnect("socket_closed");
+   });
+ 
+@@ -1064,6 +1100,8 @@ function triggerReconnect(reason) {
+ }
+ 
+ function retrySignalingNow() {
++  preOpenFailures = 0;
++  tokenSuspected = false;
+   loginRejected = false;
+   reconnectAttempt = 0;
+   connectSignaling(true);
+@@ -1655,6 +1693,10 @@ function sendLeaveRequest() {
+ }
+ 
+ function connect() {
++  if (tokenSuspected) {
++    retrySignalingNow();
++    return;
++  }
+   if (!elements.connectBtn || !elements.disconnectBtn || !elements.media) return;
+   if (isConnectionSessionActive) return;
+   if (!validateConnectionForm()) {
+@@ -1898,6 +1940,28 @@ function setDisplayId() {
+ }
+ 
+ 
++if (elements.accessTokenInput) {
++  elements.accessTokenInput.value = loadAccessToken();
++  elements.accessTokenInput.addEventListener("change", () => {
++    const token = elements.accessTokenInput.value;
++    if (!ACCESS_TOKEN_PATTERN.test(token)) {
++      setConnectionFeedback("访问令牌只能包含字母、数字、_ 和 -", "error");
++      return;
++    }
++    try {
++      if (token) {
++        window.localStorage.setItem(ACCESS_TOKEN_KEY, token);
++      } else {
++        window.localStorage.removeItem(ACCESS_TOKEN_KEY);
++      }
++    } catch (err) {
++      setConnectionFeedback("无法保存访问令牌，请检查浏览器的存储设置", "error");
++      return;
++    }
++    retrySignalingNow();
++  });
++}
++
+ if (elements.connectionForm) {
+   elements.connectionForm.addEventListener("submit", (event) => {
+     event.preventDefault();

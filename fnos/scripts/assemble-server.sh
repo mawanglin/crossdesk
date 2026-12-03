@@ -41,6 +41,10 @@ fi
 
 # Web 控制端：在 control.js 之前插入 config.js（上游支持预设 window.CROSSDESK_CONFIG）
 cp -a "${FNOS_DIR}/upstream/crossdesk-web-client" "${APPD}/share/web-client"
+for p in "${FNOS_DIR}/patches/crossdesk-web-client/"*.patch; do
+  [ -e "$p" ] || continue
+  patch -d "${APPD}/share/web-client" -p1 --forward --quiet < "$p" || die "Web 控制端补丁打不上：$(basename "$p")"
+done
 rm -rf "${APPD}/share/web-client/.git" "${APPD}/share/web-client/tests" "${APPD}/share/web-client/docs" \
   "${APPD}/share/web-client/scripts" "${APPD}/share/web-client/CNAME"
 sed -i 's#\(<script src="control.js\)#<script src="config.js"></script>\n    \1#' "${APPD}/share/web-client/index.html"
