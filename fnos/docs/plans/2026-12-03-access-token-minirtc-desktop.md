@@ -762,4 +762,5 @@ git add deps/submodules/minirtc && git commit -m "[fnos] minirtc: access token a
 
 ## 实测记录
 
-（任务 10 完成后填写。）
+- 版本号（任务 10 步骤 2）：`build.yml` 的 `desktop_version` 只接受纯数字（`^v?[0-9]+(\.[0-9]+){1,3}$`），另有补丁号 `patch`。桌面端用 `desktop_version=1.7.8`、`patch=1`，产物版本为 `v1.7.8-1-<日期>`，对应 cob.1。
+- 飞牛 crossdesk-desktop 1.7.8-cob.2 已打包。“令牌写进地址”的方式已在服务端计划任务 13 步骤 5 中用官方无界面客户端实测通过；`launch.sh` 拼地址由 `desktop-cmd-test.sh` 覆盖。
