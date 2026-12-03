@@ -1,0 +1,324 @@
+diff --git a/src/access/access_gate.cpp b/src/access/access_gate.cpp
+new file mode 100644
+index 0000000..f7db2c1
+--- /dev/null
++++ b/src/access/access_gate.cpp
+@@ -0,0 +1,131 @@
++#include "access_gate.h"
++
++#include <utility>
++
++#include "log.h"
++
++namespace {
++int Hex(char c) {
++  if (c >= '0' && c <= '9') return c - '0';
++  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++  return -1;
++}
++std::string Decode(const std::string& in) {
++  std::string out;
++  for (size_t i = 0; i < in.size(); ++i) {
++    if (in[i] == '%' && i + 2 < in.size() && Hex(in[i + 1]) >= 0 && Hex(in[i + 2]) >= 0) {
++      out.push_back(static_cast<char>(Hex(in[i + 1]) * 16 + Hex(in[i + 2])));
++      i += 2;
++    } else if (in[i] == '+') {
++      out.push_back(' ');
++    } else {
++      out.push_back(in[i]);
++    }
++  }
++  return out;
++}
++constexpr size_t kMaxTrackedSources = 10000;
++}  // 匿名命名空间
++
++AccessGate::AccessGate(Lookup lookup, bool allow_tokenless, int max_failures,
++                       std::chrono::seconds window, std::chrono::seconds ban)
++    : lookup_(std::move(lookup)), allow_tokenless_(allow_tokenless),
++      max_failures_(max_failures), window_(window), ban_(ban) {}
++
++std::optional<std::string> AccessGate::ExtractToken(const std::string& resource,
++                                                    bool* duplicate) {
++  *duplicate = false;
++  const auto q = resource.find('?');
++  if (q == std::string::npos) return std::nullopt;
++  std::optional<std::string> found;
++  size_t start = q + 1;
++  while (start <= resource.size()) {
++    size_t end = resource.find('&', start);
++    if (end == std::string::npos) end = resource.size();
++    const auto pair = resource.substr(start, end - start);
++    const auto eq = pair.find('=');
++    if (eq != std::string::npos && pair.substr(0, eq) == "token") {
++      if (found) { *duplicate = true; return std::nullopt; }
++      found = Decode(pair.substr(eq + 1));
++    }
++    start = end + 1;
++  }
++  if (found && found->empty()) return std::nullopt;
++  return found;
++}
++
++void AccessGate::Count(AccessDecision::Kind kind, Clock::time_point now) {
++  const int64_t hour =
++      std::chrono::duration_cast<std::chrono::hours>(now.time_since_epoch()).count();
++  std::lock_guard<std::mutex> lock(stats_mutex_);
++  auto& b = buckets_[static_cast<size_t>(hour % 24)];
++  if (b.hour != hour) { b.hour = hour; b.stats = {}; }
++  if (kind == AccessDecision::kMissing) ++b.stats.missing;
++  else if (kind == AccessDecision::kInvalid) ++b.stats.invalid;
++  else if (kind == AccessDecision::kBanned) ++b.stats.banned;
++}
++
++AccessRejectStats AccessGate::Stats(Clock::time_point now) const {
++  const int64_t hour =
++      std::chrono::duration_cast<std::chrono::hours>(now.time_since_epoch()).count();
++  AccessRejectStats total;
++  std::lock_guard<std::mutex> lock(stats_mutex_);
++  for (const auto& b : buckets_) {
++    if (b.hour < 0 || hour - b.hour >= 24) continue;
++    total.missing += b.stats.missing;
++    total.invalid += b.stats.invalid;
++    total.banned += b.stats.banned;
++  }
++  return total;
++}
++
++void AccessGate::Reject(AccessDecision::Kind kind, const std::string& ip,
++                        Clock::time_point now) {
++  Count(kind, now);
++  if (kind == AccessDecision::kBanned) return;
++  if (failures_.size() >= kMaxTrackedSources) {
++    for (auto it = failures_.begin(); it != failures_.end();) {
++      if (now >= it->second.banned_until && now - it->second.window_start >= window_)
++        it = failures_.erase(it);
++      else
++        ++it;
++    }
++    if (failures_.size() >= kMaxTrackedSources) return;
++  }
++  auto& f = failures_[ip];
++  if (f.count == 0 || now - f.window_start >= window_) { f.count = 0; f.window_start = now; }
++  if (++f.count >= max_failures_) {
++    f.banned_until = now + ban_;
++    f.count = 0;
++    LOG_WARN("来源 IP {} 的令牌校验失败次数达到 {} 次，封禁 {} 秒", ip,
++             max_failures_, ban_.count());
++  }
++}
++
++AccessDecision AccessGate::Check(const std::string& resource,
++                                 const std::string& source_ip,
++                                 Clock::time_point now) {
++  AccessDecision d;
++  auto it = failures_.find(source_ip);
++  if (it != failures_.end() && now < it->second.banned_until) {
++    d.kind = AccessDecision::kBanned;
++    Reject(d.kind, source_ip, now);
++    return d;
++  }
++  bool duplicate = false;
++  const auto token = ExtractToken(resource, &duplicate);
++  if (duplicate) {
++    d.kind = AccessDecision::kInvalid;
++  } else if (!token) {
++    if (allow_tokenless_) return d;  // kAccept，token_id = 0
++    d.kind = AccessDecision::kMissing;
++  } else if (auto id = lookup_(*token)) {
++    d.token_id = *id;
++    return d;
++  } else {
++    d.kind = AccessDecision::kInvalid;
++  }
++  Reject(d.kind, source_ip, now);
++  return d;
++}
+diff --git a/src/access/access_gate.h b/src/access/access_gate.h
+new file mode 100644
+index 0000000..b166931
+--- /dev/null
++++ b/src/access/access_gate.h
+@@ -0,0 +1,68 @@
++#ifndef _ACCESS_GATE_H_
++#define _ACCESS_GATE_H_
++
++#include <array>
++#include <chrono>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <optional>
++#include <string>
++
++struct AccessDecision {
++  enum Kind { kAccept, kMissing, kInvalid, kBanned };
++  Kind kind = kAccept;
++  uint64_t token_id = 0;  // 0：没有绑定令牌（开关打开时放行的无令牌连接）
++};
++
++struct AccessRejectStats {
++  uint64_t missing = 0, invalid = 0, banned = 0;
++};
++
++// 只在网络线程调用 Check，Stats 可在任意线程调用。
++class AccessGate {
++ public:
++  using Clock = std::chrono::steady_clock;
++  // 返回有效（未吊销）令牌的 id，无效返回 nullopt。
++  using Lookup = std::function<std::optional<uint64_t>(const std::string&)>;
++
++  AccessGate(Lookup lookup, bool allow_tokenless, int max_failures = 30,
++             std::chrono::seconds window = std::chrono::minutes(10),
++             std::chrono::seconds ban = std::chrono::minutes(10));
++
++  // resource 是握手请求的 resource（路径 + 可选 ?query）
++  AccessDecision Check(const std::string& resource, const std::string& source_ip,
++                       Clock::time_point now);
++  AccessRejectStats Stats(Clock::time_point now) const;
++  bool AllowTokenless() const { return allow_tokenless_; }
++
++  // 取 query 里的 token 参数（会做 %XX 解码）。没有或为空返回 nullopt，
++  // 出现多次时 *duplicate = true，并返回 nullopt。
++  static std::optional<std::string> ExtractToken(const std::string& resource,
++                                                 bool* duplicate);
++
++ private:
++  struct Failures {
++    int count = 0;
++    Clock::time_point window_start{};
++    Clock::time_point banned_until{};
++  };
++  struct Bucket {
++    int64_t hour = -1;
++    AccessRejectStats stats;
++  };
++  void Reject(AccessDecision::Kind kind, const std::string& ip,
++              Clock::time_point now);
++  void Count(AccessDecision::Kind kind, Clock::time_point now);
++
++  Lookup lookup_;
++  bool allow_tokenless_;
++  int max_failures_;
++  std::chrono::seconds window_, ban_;
++  std::map<std::string, Failures> failures_;  // 只在网络线程访问
++  mutable std::mutex stats_mutex_;
++  std::array<Bucket, 24> buckets_{};
++};
++
++#endif
+diff --git a/tests/access_gate_test.cpp b/tests/access_gate_test.cpp
+new file mode 100644
+index 0000000..9e2bd11
+--- /dev/null
++++ b/tests/access_gate_test.cpp
+@@ -0,0 +1,69 @@
++#include "access_gate.h"
++
++#include <iostream>
++#include <string>
++
++int main() {
++  int failures = 0;
++  auto expect = [&failures](bool ok, const std::string& what) {
++    if (!ok) { std::cerr << "失败：" << what << std::endl; ++failures; }
++  };
++  using K = AccessDecision;
++  auto lookup = [](const std::string& t) -> std::optional<uint64_t> {
++    if (t == "cdt_good") return 7;
++    return std::nullopt;
++  };
++  const auto t0 = AccessGate::Clock::now();
++
++  bool dup = false;
++  expect(AccessGate::ExtractToken("/?token=cdt_good", &dup) == std::string("cdt_good"), "读取普通令牌");
++  expect(AccessGate::ExtractToken("/x?a=1&token=cdt%5Fgood&b=2", &dup) == std::string("cdt_good"), "解码多个参数中的令牌");
++  expect(!AccessGate::ExtractToken("/", &dup) && !dup, "没有查询参数");
++  expect(!AccessGate::ExtractToken("/?token=", &dup) && !dup, "空值视为缺失");
++  expect(!AccessGate::ExtractToken("/?token=a&token=b", &dup) && dup, "重复令牌");
++  expect(!AccessGate::ExtractToken("/?xtoken=a", &dup) && !dup, "忽略其他参数名");
++
++  {  // 开关关闭
++    AccessGate gate(lookup, false);
++    auto d = gate.Check("/?token=cdt_good", "1.1.1.1", t0);
++    expect(d.kind == K::kAccept && d.token_id == 7, "接受有效令牌");
++    expect(gate.Check("/", "1.1.1.1", t0).kind == K::kMissing, "关闭开关时拒绝缺失令牌的请求");
++    expect(gate.Check("/?token=bad", "1.1.1.1", t0).kind == K::kInvalid, "拒绝无效令牌");
++    expect(gate.Check("/?token=a&token=b", "1.1.1.1", t0).kind == K::kInvalid, "重复令牌视为无效");
++  }
++  {  // 开关打开
++    AccessGate gate(lookup, true);
++    auto d = gate.Check("/", "1.1.1.1", t0);
++    expect(d.kind == K::kAccept && d.token_id == 0, "打开开关时接受缺失令牌的请求");
++    expect(gate.Check("/?token=bad", "1.1.1.1", t0).kind == K::kInvalid, "打开开关时仍拒绝无效令牌");
++  }
++  {  // 封禁：10 分钟内失败 3 次封 10 分钟（测试用小阈值）
++    AccessGate gate(lookup, false, 3, std::chrono::minutes(10), std::chrono::minutes(10));
++    for (int i = 0; i < 3; ++i) gate.Check("/?token=bad", "2.2.2.2", t0);
++    expect(gate.Check("/?token=cdt_good", "2.2.2.2", t0 + std::chrono::seconds(1)).kind == K::kBanned,
++           "封禁期间拒绝有效令牌");
++    expect(gate.Check("/?token=cdt_good", "3.3.3.3", t0).kind == K::kAccept, "其他来源 IP 不受影响");
++    expect(gate.Check("/?token=cdt_good", "2.2.2.2", t0 + std::chrono::minutes(11)).kind == K::kAccept,
++           "封禁到期");
++    // 窗口过期后计数重置
++    AccessGate g2(lookup, false, 3);
++    g2.Check("/?token=bad", "4.4.4.4", t0);
++    g2.Check("/?token=bad", "4.4.4.4", t0);
++    g2.Check("/?token=bad", "4.4.4.4", t0 + std::chrono::minutes(11));
++    expect(g2.Check("/?token=cdt_good", "4.4.4.4", t0 + std::chrono::minutes(11)).kind == K::kAccept,
++           "窗口到期后重置计数");
++  }
++  {  // 统计
++    AccessGate gate(lookup, false, 100);
++    gate.Check("/", "5.5.5.5", t0);
++    gate.Check("/?token=bad", "5.5.5.5", t0);
++    gate.Check("/?token=bad", "5.5.5.5", t0 + std::chrono::hours(2));
++    auto s = gate.Stats(t0 + std::chrono::hours(2));
++    expect(s.missing == 1 && s.invalid == 2 && s.banned == 0, "统计最近 24 小时的拒绝次数");
++    s = gate.Stats(t0 + std::chrono::hours(25));
++    expect(s.missing == 0 && s.invalid == 1, "统计排除超过 24 小时的分桶");
++  }
++
++  if (failures) { std::cerr << failures << " 项失败" << std::endl; return 1; }
++  return 0;
++}
+diff --git a/xmake.lua b/xmake.lua
+index 66c59bb..536e5e7 100644
+--- a/xmake.lua
++++ b/xmake.lua
+@@ -69,6 +69,13 @@ target("admin")
+         target:add("defines", 'CROSSDESK_SERVER_VERSION="' .. version:gsub("[^%w%.%+%-%_]", "_") .. '"')
+     end)
+ 
++target("access")
++    set_kind("object")
++    add_deps("log")
++    add_files("src/access/*.cpp")
++    add_includedirs("src/access", {public = true})
++    add_includedirs("src", "src/admin", "src/log")
++
+ target("negotiation")
+     set_kind("object")
+     add_deps("log", "transmission", "device_db_manager")
+@@ -82,7 +89,7 @@ target("presence")
+ 
+ target("server")
+     set_kind("object")
+-    add_deps("log", "common", "negotiation", "presence", "admin", "notification")
++    add_deps("log", "common", "negotiation", "presence", "admin", "notification", "access")
+     add_files("src/signal_server.cpp", "src/resource_monitor.cpp")
+ 
+ target("crossdesk_server")
+@@ -151,3 +158,10 @@ target("admin_controller_test")
+     add_deps("admin", "transmission", "device_db_manager", "presence")
+     add_files("tests/admin_controller_test.cpp")
+     add_includedirs("src", "src/admin", "src/device_db_manager", "src/log")
++
++target("access_gate_test")
++    set_kind("binary")
++    set_default(false)
++    add_deps("access")
++    add_files("tests/access_gate_test.cpp")
++    add_includedirs("src/access", "src/log")
