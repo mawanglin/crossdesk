@@ -169,6 +169,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::self_hosted_server_address[language]));
   strings.set_server_port(
       Text(localization::self_hosted_server_port[language]));
+  strings.set_server_token(Text(localization::server_access_token[language]));
   strings.set_version(Text(localization::version[language]));
   strings.set_signal_connected(Text(localization::signal_connected[language]));
   strings.set_host_online(Text(localization::host_online[language]));
@@ -177,6 +178,7 @@ inline int ApplyMainWindowStrings(
   strings.set_signal_disconnected(
       Text(localization::signal_disconnected[language]));
   strings.set_tls_error(Text(localization::signal_tls_cert_error[language]));
+  strings.set_token_error(Text(localization::signal_unauthorized[language]));
   strings.set_register_device(Text(localization::register_device[language]));
   strings.set_confirm_register_device(Text(localization::confirm_register_device[language]));
   strings.set_identity_rejected(Text(localization::identity_rejected[language]));

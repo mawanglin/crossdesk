@@ -1835,6 +1835,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #endif
   main->set_server_host(signal_server_ip_self_);
   main->set_server_port(signal_server_port_self_);
+  main->set_server_token(UiText(config_center_->GetAccessToken()));
   main->set_self_host_settings_error("");
   main->set_gallery_resolution_index(ui_->gallery.stream_settings.resolution);
   main->set_gallery_frame_rate_index(ui_->gallery.stream_settings.FrameRateIndex());
@@ -2274,6 +2275,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_server_port(signal_port > 0
                                    ? UiText(std::to_string(signal_port))
                                    : slint::SharedString{});
+    main->set_server_token(UiText(config_center_->GetAccessToken()));
   });
   main->on_cancel_update([this] {
 #if CROSSDESK_HAS_UPDATER
@@ -3743,6 +3745,8 @@ void GuiApplication::SyncMainWindow() {
     main->set_signal_reconnecting(signal_reconnecting);
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
+    main->set_signal_unauthorized(
+        signal_status_ == MiniRtcSignalStatus::MiniRtcSignalUnauthorized);
     main->set_update_available(update_available_);
     switch (update_checker_->status()) {
       case UpdateChecker::Status::Idle:
@@ -5211,6 +5215,13 @@ bool GuiApplication::ValidateSelfHostedSettingsFromUi(bool gallery_window) {
         localization::self_hosted_port_invalid[localization_language_index_]));
     return false;
   }
+  const std::string token = Trim(std::string(main->get_server_token()));
+  if (!ConfigCenter::ValidAccessToken(token)) {
+    main->set_self_host_settings_error(UiText(
+        localization::signal_unauthorized[localization_language_index_]));
+    return false;
+  }
+  main->set_server_token(UiText(token));
   main->set_server_host(UiText(std::string(address.host) + address.target));
   main->set_server_port(UiText(std::to_string(*port)));
   main->set_self_host_settings_error("");
@@ -5281,6 +5292,8 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   }
   if ((has_endpoint && config_center_->SetServerEndpoint(
           std::string(main->get_server_host()), *ParsePort(main->get_server_port())) != 0) ||
+      (has_endpoint &&
+       config_center_->SetAccessToken(std::string(main->get_server_token())) != 0) ||
       config_center_->SetSelfHosted(main->get_self_hosted_enabled()) != 0) {
     if (wall_changed && !previous_wall.Save(shared_wall_path))
       LOG_ERROR("Failed to restore DeskHub settings after common save failure");
