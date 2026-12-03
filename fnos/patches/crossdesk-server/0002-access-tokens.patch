@@ -787,6 +787,213 @@ index d9aae7f..3f94ee9 100644
  };
  
  struct AdminHttpResponse {
+diff --git a/src/signal_server.cpp b/src/signal_server.cpp
+index cae8208..bb043f3 100644
+--- a/src/signal_server.cpp
++++ b/src/signal_server.cpp
+@@ -156,6 +156,8 @@ SignalServer::SignalServer(uint16_t port, std::string certs_dir,
+   server_.set_access_channels(websocketpp::log::alevel::none);
+   server_.init_asio();
+ 
++  server_.set_validate_handler(
++      std::bind(&SignalServer::OnValidate, this, std::placeholders::_1));
+   server_.set_open_handler(
+       std::bind(&SignalServer::OnOpen, this, std::placeholders::_1));
+   server_.set_message_handler(std::bind(&SignalServer::OnMessage, this,
+@@ -233,6 +235,23 @@ SignalServer::SignalServer(uint16_t port, std::string certs_dir,
+         SendMsg(transmission_manager_->GetWsHandle(id), msg);
+       });
+   admin_auth_ = std::make_unique<AdminAuth>();
++  access_tokens_ = std::make_unique<AccessTokenStore>(db_path);
++  const char* allow_env = std::getenv("CROSSDESK_ALLOW_TOKENLESS");
++  const bool allow_tokenless = allow_env && std::string(allow_env) == "1";
++  access_gate_ = std::make_unique<AccessGate>(
++      [store = access_tokens_.get()](const std::string& t) { return store->Lookup(t); },
++      allow_tokenless);
++  const char* key_env = std::getenv("CROSSDESK_INTERNAL_KEY");
++  token_api_ = std::make_unique<TokenApi>(
++      access_tokens_.get(), access_gate_.get(), admin_auth_.get(),
++      key_env ? std::string(key_env) : std::string(),
++      [this](uint64_t id) {
++        server_.get_io_service().post([this, id] { CloseTokenConnections(id); });
++      });
++  LOG_INFO("Access tokens: active={} allow_tokenless={}",
++           access_tokens_->ActiveCount(), allow_tokenless);
++  if (allow_tokenless)
++    LOG_WARN("Clients without an access token are allowed (CROSSDESK_ALLOW_TOKENLESS=1)");
+   admin_controller_ = std::make_unique<AdminController>(
+       admin_auth_.get(), presence_manager_.get(), transmission_manager_,
+       device_db_manager_.get(), [this](const std::string& id, json msg) {
+@@ -721,6 +740,37 @@ void SignalServer::AcceptNext() {
+   });
+ }
+ 
++bool SignalServer::OnValidate(websocketpp::connection_hdl hdl) {
++  auto it = connections_.find(hdl);
++  if (it == connections_.end()) return false;
++  websocketpp::lib::error_code ec;
++  auto con = server_.get_con_from_hdl(hdl, ec);
++  if (ec) return false;
++  const auto decision =
++      access_gate_->Check(con->get_resource(), it->second->source_address, Clock::now());
++  if (decision.kind != AccessDecision::kAccept) {
++    static const char* kReasons[] = {"accept", "token_missing", "token_invalid", "token_banned"};
++    ++handshake_failure_reasons_[kReasons[decision.kind]];
++    con->set_status(websocketpp::http::status_code::unauthorized);
++    con->set_body("{\"error\":\"unauthorized\"}");
++    return false;
++  }
++  it->second->access_token_id = decision.token_id;
++  if (decision.token_id) access_tokens_->RecordUse(decision.token_id, it->second->source_address);
++  return true;
++}
++
++void SignalServer::CloseTokenConnections(uint64_t token_id) {
++  std::vector<websocketpp::connection_hdl> targets;
++  for (const auto& [hdl, state] : connections_)
++    if (state->access_token_id == token_id) targets.push_back(hdl);
++  for (const auto& hdl : targets)
++    CloseConnection(hdl, "access token revoked", websocketpp::close::status::policy_violation);
++  if (!targets.empty())
++    LOG_INFO("Closed {} connection(s) of revoked access token {}",
++             targets.size(), access_tokens_->Label(token_id));
++}
++
+ bool SignalServer::OnOpen(websocketpp::connection_hdl hdl) {
+   auto it = connections_.find(hdl);
+   if (it == connections_.end()) return false;
+@@ -729,7 +779,9 @@ bool SignalServer::OnOpen(websocketpp::connection_hdl hdl) {
+   CompleteHandshake(it->second, true);
+   ++diagnostics_.opened;
+   state.last_heartbeat = Clock::now();
+-  LOG_INFO("Websocket connection [{}] opened", state.id);
++  LOG_INFO("Websocket connection [{}] opened token={}", state.id,
++           state.access_token_id ? access_tokens_->Label(state.access_token_id)
++                                 : std::string("none"));
+   return true;
+ }
+ 
+@@ -820,6 +872,8 @@ void SignalServer::FinishConnection(server::connection_ptr con) {
+   }
+   state->pending_http.reset();
+   pending_announcements_.erase(state->id);
++  if (state->access_token_id && !state->device_id.empty())
++    access_tokens_->SetOffline(state->access_token_id, state->device_id);
+   connections_.erase(it);
+   WakeAccept();
+ }
+@@ -926,7 +980,8 @@ void SignalServer::OnHttp(websocketpp::connection_hdl hdl) {
+                            con->get_request_header("Cookie"),
+                            con->get_request_header("X-CrossDesk-CSRF"),
+                            con->get_request_header("Content-Type"),
+-                           it->second->source_address};
++                           it->second->source_address,
++                           con->get_request_header("X-CrossDesk-Internal-Key")};
+   auto state = it->second;
+   // Explicitly retain deferred connections: defer_http_response cancels the
+   // library's handshake timer. Our deadline below bounds their lifetime.
+@@ -947,7 +1002,9 @@ void SignalServer::OnHttp(websocketpp::connection_hdl hdl) {
+           notification_read_service_->SetReadDeadline(deadline);
+         }
+         try {
+-          if (admin) {
++          if (admin && TokenApi::IsRoute(request.resource)) {
++            response = token_api_->Handle(request);
++          } else if (admin) {
+             auto* controller = reader ? admin_read_controller_.get()
+                                       : admin_controller_.get();
+             response = controller->Handle(request);
+@@ -1162,6 +1219,13 @@ void SignalServer::ScheduleMaintenance() {
+     }
+     ScheduleRuntimeHeartbeat();
+     ScheduleRetentionCleanup();
++    maintenance_worker_->Submit([this] {
++      try {
++        access_tokens_->Flush(false);
++      } catch (const std::exception& e) {
++        LOG_WARN("Access token flush failed: {}", e.what());
++      }
++    });
+     if (now >= next_tls_reload_ && !tls_job_pending_) {
+       tls_job_pending_ = maintenance_worker_->Submit([this] {
+         try {
+@@ -1374,7 +1438,13 @@ void SignalServer::SendMsg(websocketpp::connection_hdl hdl, json message) {
+         if (!login_id.empty()) {
+           ++diagnostics_.login_success;
+           if (reconnected) ++diagnostics_.reconnect_success;
++          const auto token_id = it->second->access_token_id;
++          const auto& previous_device_id = it->second->device_id;
++          // 每个连接只计一次，同 ID 再次登录时也先撤销旧计数。
++          if (token_id && !previous_device_id.empty())
++            access_tokens_->SetOffline(token_id, previous_device_id);
+           it->second->device_id = login_id;
++          if (token_id) access_tokens_->RecordDevice(token_id, login_id);
+           it->second->authenticated = true;
+           if (login.contains("heartbeat_seconds")) {
+             auto& state = *it->second;
+diff --git a/src/signal_server.h b/src/signal_server.h
+index 8dba2fe..0c07f4a 100644
+--- a/src/signal_server.h
++++ b/src/signal_server.h
+@@ -9,6 +9,7 @@
+ 
+ #include <atomic>
+ #include <chrono>
++#include <cstdint>
+ #include <deque>
+ #include <functional>
+ #include <map>
+@@ -22,6 +23,8 @@
+ #include <websocketpp/http/constants.hpp>
+ #include <websocketpp/server.hpp>
+ 
++#include "access_gate.h"
++#include "access_token_store.h"
+ #include "admin_auth.h"
+ #include "admin_controller.h"
+ #include "bounded_executor.h"
+@@ -33,6 +36,7 @@
+ #include "session_recovery.h"
+ #include "credential_queue.h"
+ #include "signal_negotiation.h"
++#include "token_api.h"
+ 
+ using nlohmann::json;
+ 
+@@ -54,6 +58,7 @@ class SignalServer {
+   SignalServer(uint16_t port, std::string certs_dir, std::string db_path);
+   ~SignalServer();
+ 
++  bool OnValidate(websocketpp::connection_hdl hdl);
+   bool OnOpen(websocketpp::connection_hdl hdl);
+   void OnHttp(websocketpp::connection_hdl hdl);
+   context_ptr OnTlsInit(websocketpp::connection_hdl hdl);
+@@ -71,6 +76,7 @@ class SignalServer {
+     websocketpp::connection_hdl handle;
+     std::string source_address;  // Set before publication; transport peer IP.
+     std::string device_id;  // Accessed only on the network thread.
++    uint64_t access_token_id = 0;  // 握手时绑定的令牌，0 表示无令牌。
+     Clock::time_point accepted = Clock::now(), last_heartbeat = accepted;
+     bool opened = false, authenticated = false, handshake_pending = true;
+     std::atomic<int64_t> valid_signal_ms{0};
+@@ -127,6 +133,7 @@ class SignalServer {
+                            const std::shared_ptr<ConnectionState>& state);
+   void CloseConnection(websocketpp::connection_hdl hdl, const char* reason,
+                        websocketpp::close::status::value code);
++  void CloseTokenConnections(uint64_t token_id);  // 网络线程。
+   void ScheduleMaintenance();
+   void ReloadTlsContext();
+   void ProcessMessage(websocketpp::connection_hdl hdl, const json& message,
+@@ -238,6 +245,9 @@ class SignalServer {
+   std::unique_ptr<NotificationService> notification_service_;
+   std::unique_ptr<NotificationService> notification_read_service_;
+   std::unique_ptr<AdminAuth> admin_auth_;
++  std::unique_ptr<AccessTokenStore> access_tokens_;
++  std::unique_ptr<AccessGate> access_gate_;
++  std::unique_ptr<TokenApi> token_api_;
+   std::unique_ptr<AdminController> admin_controller_;
+   std::unique_ptr<DeviceDBManager> admin_read_db_;
+   std::unique_ptr<AdminController> admin_read_controller_;
 diff --git a/tests/access_gate_test.cpp b/tests/access_gate_test.cpp
 new file mode 100644
 index 0000000..9e2bd11
