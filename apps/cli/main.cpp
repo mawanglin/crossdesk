@@ -1057,7 +1057,7 @@ Preview requests above 15 use the negotiated interactive 30 FPS stream; lower re
 bridge: private NDJSON v1, default 8 FPS, credentials on a separate inherited descriptor.
 agent: crossdesk-automation/1, structured actions and PNG screenshots; no terminal required.
 No IP direct connection, audio playback, clipboard or file transfer support.
---token 也可以用环境变量 CROSSDESK_TOKEN 传，避免出现在进程列表里。
+--token can also be given as the CROSSDESK_TOKEN environment variable, which keeps it out of the process list.
 )";
 } // namespace
 int main(int argc, char **argv) {
@@ -1188,7 +1188,7 @@ int main(int argc, char **argv) {
         options.access_token.find_first_not_of(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") !=
             std::string::npos)
-      throw std::invalid_argument("访问令牌格式无效");
+      throw std::invalid_argument("access token must contain only A-Z, a-z, 0-9, _ or - (max 127)");
     if (renderer != "auto" && renderer != "ansi" && renderer != "kitty" &&
         renderer != "sixel")
       throw std::invalid_argument("unknown renderer");
