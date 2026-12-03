@@ -59,7 +59,7 @@ struct Session {
   MiniRtcPeerPtr* identity = nullptr;
   MiniRtcPeerPtr* controller = nullptr;
   CallbackContext identity_context{this, false}, controller_context{this, true};
-  std::string host, log_path, identity_login, controller_login, remote;
+  std::string host, token, log_path, identity_login, controller_login, remote;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust;
   int port;
   std::atomic<bool> stopping{false};
@@ -299,6 +299,7 @@ void RenderVideo(Session* s, VideoPicture picture) {
 MiniRtcParams Parameters(Session* s, bool controller) {
   MiniRtcParams p{};
   std::snprintf(p.signal_server_ip, sizeof(p.signal_server_ip), "%s", s->host.c_str());
+  std::snprintf(p.access_token, sizeof(p.access_token), "%s", s->token.c_str());
   std::snprintf(p.log_path, sizeof(p.log_path), "%s", s->log_path.c_str());
   p.signal_server_port = s->port;
   p.hardware_acceleration = true;
@@ -377,7 +378,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nCheckMobileUpdate)(
   return result ? env->NewStringUTF(result->c_str()) : nullptr;
 }
 extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
-    JNIEnv* env, jclass, jobject owner, jstring host, jint port, jstring identity,
+    JNIEnv* env, jclass, jobject owner, jstring host, jint port, jstring token, jstring identity,
     jstring log_path, jstring certificates, jstring trust_key, jboolean controller_only) {
   try {
     auto s = std::make_unique<Session>();
@@ -387,7 +388,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     s->audio_method = env->GetMethodID(cls, "onNativeAudio", "([B)V");
     s->frame_method = env->GetMethodID(cls, "onNativeVideoFrame", "(JDII)V");
     env->DeleteLocalRef(cls);
-    s->host = String(env, host); s->port = port;
+    s->host = String(env, host); s->port = port; s->token = String(env, token);
     s->identity_login = String(env, identity); s->log_path = String(env, log_path);
     auto seed = String(env, trust_key);
     struct Clean { std::string& value; ~Clean() { mobile_controller::DeviceTrustIdentity::ClearSecret(value); } } clean{seed};
