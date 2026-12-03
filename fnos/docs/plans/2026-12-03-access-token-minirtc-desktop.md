@@ -764,3 +764,20 @@ git add deps/submodules/minirtc && git commit -m "[fnos] minirtc: access token a
 
 - 版本号（任务 10 步骤 2）：`build.yml` 的 `desktop_version` 只接受纯数字（`^v?[0-9]+(\.[0-9]+){1,3}$`），另有补丁号 `patch`。桌面端用 `desktop_version=1.7.8`、`patch=1`，产物版本为 `v1.7.8-1-<日期>`，对应 cob.1。
 - 飞牛 crossdesk-desktop 1.7.8-cob.2 已打包。“令牌写进地址”的方式已在服务端计划任务 13 步骤 5 中用官方无界面客户端实测通过；`launch.sh` 拼地址由 `desktop-cmd-test.sh` 覆盖。
+- CI（2026-12-03，`fnos` 分支 `1846c8e3`，`desktop_version=1.7.8`、`patch=1`）：Build and Release 全部通过（Linux amd64/arm64、Windows x64、macOS arm64/x64，另有未签名的 Android、iOS）；CLI native builds 五个平台全部通过。fork 的 Actions 需要先在网页上手动启用一次。
+- 真实客户端实测（cob.10 服务端跑在 `bookworm-test`，CI 编出的 `crossdesk-linux-amd64-v1.7.8-1-20261203.deb` 以无界面模式运行）：
+
+  | 操作 | 客户端 | 服务端被拒计数（invalid） |
+  |---|---|---|
+  | `settings set access_token <有效>` | 在线，设备 ID 836628156 | 0 |
+  | 改成错误令牌，30 秒后 | 令牌被拒 | 1 |
+  | 再过 120 秒 | 令牌被拒 | 1（没有自动重试） |
+  | 改回有效令牌 | 在线 | 1 |
+  | 服务端吊销该令牌，30 秒后 | 令牌被拒；服务端日志 `Closed 1 connection(s) of revoked access token` | 2 |
+  | 吊销后 90 秒 | 令牌被拒 | 2（没有自动重试） |
+  | 官方原版客户端，令牌写进地址 | 在线 | — |
+  | CLI，`CROSSDESK_TOKEN=<有效>` | 通过信令登录，失败在随便填的密码（`incorrect_password`） | — |
+  | CLI，`CROSSDESK_TOKEN=<错误>` | 20 毫秒内以 `access_token_rejected` 退出，提示“The server rejected the access token” | — |
+
+- 泄露检查：服务端日志和 CLI 诊断日志里没有完整令牌。客户端目录里，除了 `config.ini`，公告缓存 `announcement_catalog/*.json` 的 `scope` 也含带令牌的完整地址：minirtc 用 `uri_` 作公告缓存作用域。已改为用不带令牌的地址（minirtc `a011326`），需在下一次 CI 产物上复查。
+- CLI 的令牌格式错误提示和帮助说明原为中文，与 CLI 其余英文输出不一致，已改成英文。
