@@ -67,6 +67,7 @@ class HeadlessConsole {
   std::string displayed_password_;
   std::atomic<bool> unauthorized_{false};
   bool displayed_connected_ = false;
+  bool displayed_unauthorized_ = false;
   bool displayed_ = false;
   int language_ = 0;
   ConfigCenter* config_ = nullptr;

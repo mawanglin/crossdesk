@@ -249,8 +249,11 @@ void HeadlessConsole::ShowStatus(bool connected) {
     displayed_password_ = password_;
   }
   displayed_connected_ = connected;
+  displayed_unauthorized_ = unauthorized_;
   displayed_ = true;
-  Write("\n" + Text("console_status") + ": " + Text(connected ? "console_online" : "console_offline") +
+  Write("\n" + Text("console_status") + ": " +
+        Text(connected ? "console_online" :
+             displayed_unauthorized_ ? "console_unauthorized" : "console_offline") +
         "\n" + Text("console_id") + ": " + (displayed_id_.empty() ? Text("console_waiting") : displayed_id_) +
         "\n" + Text("console_password") + ": " +
         (!interactive_ ? Text("console_password_hidden")
@@ -313,7 +316,8 @@ void HeadlessConsole::Poll(
     const std::function<void()>& quit) {
   if (!active()) return;
   if (config_) SetLanguage(static_cast<int>(config_->GetLanguage()));
-  bool changed = !displayed_ || displayed_connected_ != connected;
+  bool changed = !displayed_ || displayed_connected_ != connected ||
+                 displayed_unauthorized_ != unauthorized_;
   {
     std::lock_guard<std::mutex> lock(identity_mutex_);
     changed |= displayed_id_ != id_ || displayed_password_ != password_;

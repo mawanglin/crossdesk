@@ -34,6 +34,7 @@ const char* turn_modes[] = {"off", "auto", "udp", "tcp"};
 std::vector<ConsoleSetting> GetConsoleSettings(const ConfigCenter& config) {
   const auto language = ConfigCenter::LanguageSettingValue(config.GetLanguage());
   const auto turn = std::clamp(static_cast<int>(config.GetTurnMode()), 0, 3);
+  const auto token = config.GetAccessToken();
   return {
       {"language", "console_setting_language", languages[language], "system / zh-CN / en-US / ru-RU / zh-Hant / ja / ko / de / fr / es / pt-BR / tr / he"},
       {"codec", "console_setting_codec", codecs[static_cast<int>(config.GetVideoEncodeFormat())], "h264/h265 / av1"},
@@ -41,6 +42,8 @@ std::vector<ConsoleSetting> GetConsoleSettings(const ConfigCenter& config) {
       {"self_hosted", "console_setting_self_hosted", OnOff(config.IsSelfHosted()), "on / off"},
       {"server_host", "console_setting_host", config.GetSignalServerHost(), "example.com"},
       {"server_port", "console_setting_port", std::to_string(config.GetSignalServerPort()), "1..65535"},
+      {"access_token", "console_setting_access_token",
+       token.empty() ? "none" : token.substr(0, 8) + "…", "cdt_… / none"},
       {"privacy", "console_setting_privacy", OnOff(config.IsEnablePrivacyScreen()), "on / off"},
       {"lock_on_disconnect", "lock_on_disconnect", OnOff(config.IsLockOnDisconnect()), "on / off"},
       {"file_path", "console_setting_files", config.GetFileTransferSavePath().empty() ? "default" : config.GetFileTransferSavePath(), "/path/to/directory / default"},
@@ -57,7 +60,8 @@ SettingResult ApplyConsoleSetting(ConfigCenter& config, const std::string& key,
     return result;
   }
   const bool network = key == "codec" || key == "turn" ||
-                       key == "self_hosted" || key == "server_host" || key == "server_port";
+                       key == "self_hosted" || key == "server_host" ||
+                       key == "server_port" || key == "access_token";
   if (network && connection_busy) {
     result.message = "console_settings_busy";
     return result;
@@ -105,6 +109,13 @@ SettingResult ApplyConsoleSetting(ConfigCenter& config, const std::string& key,
     if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size() || port < 1 || port > 65535) return result;
     canonical = std::to_string(port);
     save = [&config, port] { return config.SetServerPort(port); };
+  } else if (key == "access_token") {
+    const std::string token = input == "none" ? std::string() : input;
+    if (!ConfigCenter::ValidAccessToken(token)) return result;
+    if (token == config.GetAccessToken()) {
+      return {true, SettingEffect::none, "console_settings_unchanged"};
+    }
+    save = [&config, token] { return config.SetAccessToken(token); };
   } else if (key == "file_path") {
     std::string path = input == "default" ? "" : input;
     if (path.compare(0, 2, "~/") == 0 && std::getenv("HOME")) path.replace(0, 1, std::getenv("HOME"));
@@ -147,7 +158,8 @@ SettingResult ApplyConsoleSetting(ConfigCenter& config, const std::string& key,
     } else return result;
   }
   for (const auto& setting : GetConsoleSettings(config)) {
-    if (key != "autostart" && setting.key == key && setting.value == canonical) {
+    if (key != "autostart" && key != "access_token" &&
+        setting.key == key && setting.value == canonical) {
       return {true, SettingEffect::none, "console_settings_unchanged"};
     }
   }
