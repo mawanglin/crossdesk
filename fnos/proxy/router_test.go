@@ -166,3 +166,21 @@ func TestAdminCookieDropsSecureAndScopesPath(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestAdminProxyStripsInternalKey(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-CrossDesk-Internal-Key") != "" {
+			t.Error("上游不应收到内部密钥头")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer up.Close()
+	rt := newTestRouter(t, up.URL)
+	req := httptest.NewRequest(http.MethodGet, rt.Prefix+"/api/admin/stats", nil)
+	req.Header.Set("X-CrossDesk-Internal-Key", "x")
+	rec := httptest.NewRecorder()
+	rt.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("上游应返回 204，实际 %d", rec.Code)
+	}
+}

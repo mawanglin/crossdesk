@@ -57,6 +57,7 @@ func (rt *Router) init() {
 			req.URL.Path = req.Context().Value(pathKey{}).(string)
 			req.URL.RawPath = ""
 			req.Host = t.Host
+			req.Header.Del("X-CrossDesk-Internal-Key") // 内部密钥只能由本程序自己发，不能经网关从外面带进来
 		}
 		rp.ModifyResponse = func(resp *http.Response) error {
 			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {

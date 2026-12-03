@@ -83,7 +83,8 @@ type API struct {
 	LogFile      string
 	FnosCertDirs []string // 飞牛证书目录（任务 13 在 NAS 上核实后填写）
 	Ctl          Controller
-	mu           sync.Mutex // 串行化 读-改-写 和控制动作
+	Tokens       *TokenClient // 为空时按 SettingsFile 创建
+	mu           sync.Mutex   // 串行化 读-改-写 和控制动作
 }
 
 func isAdmin(r *http.Request) bool { return r.Header.Get("X-Trim-Isadmin") == "true" }
@@ -127,6 +128,8 @@ func tail(path string, n int) []string {
 
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/config/api/tokens" || strings.HasPrefix(r.URL.Path, "/config/api/tokens/"):
+		a.tokens(w, r)
 	case r.URL.Path == "/config/api/info" && r.Method == http.MethodGet:
 		a.info(w, r)
 	case r.URL.Path == "/config/api/settings" && r.Method == http.MethodPost:

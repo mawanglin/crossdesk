@@ -66,6 +66,17 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "token" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "用法：crossdesk-fnos-proxy token <settings.env> <子命令> [参数]")
+			os.Exit(2)
+		}
+		if err := runToken(&TokenClient{SettingsFile: os.Args[2]}, os.Args[3:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "错误："+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Getenv("PROXY_MODE") == "web" {
 		serveWeb()
 		return
