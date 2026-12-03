@@ -14,6 +14,7 @@ sudo tee "${R}/tmp/smoke.sh" > /dev/null <<'EOS'
 #!/bin/bash
 set -u
 cleanup_procs() {
+  if [ -n "${HOLD:-}" ]; then kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; fi
   if [ -n "${RUNPID:-}" ] && kill -0 "$RUNPID" 2>/dev/null; then kill -TERM "$RUNPID"; wait "$RUNPID" 2>/dev/null; fi
   for _ in 1 2 3; do pkill -KILL -u crossdesk 2>/dev/null || break; sleep 1; done
 }
@@ -94,6 +95,46 @@ crossdesk-server-ctl info 2>/dev/null | grep -q "需要登录，用户名 viewer
 crossdesk-server-ctl set web_user=viewer < /dev/null > /dev/null 2>&1 && grep -q '^CD_WEB_PASS=$' /etc/crossdesk-server/settings.env && fail "不应只剩用户名"
 crossdesk-server-ctl set web_user= web_pass= < /dev/null > /dev/null 2>&1 || fail "清空 Web 登录密码失败"
 
+echo "== 4c. 访问令牌"
+wait_listen 19099 t || fail "重启后信令端口没有监听"
+ws_code() {  # 参数为含 ? 的查询串。握手成功后由 --max-time 结束连接。
+  curl -sk --http1.1 -o /dev/null -w '%{http_code}' --max-time 3 \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://127.0.0.1:19099/$1" || true
+}
+token_output="$(crossdesk-server-ctl token add smoke)" || fail "创建访问令牌失败"
+TOK="$(printf '%s\n' "$token_output" | grep -o '^cdt_[A-Za-z0-9_-]\{43\}$')"
+unset token_output
+[ -n "$TOK" ] || fail "没拿到令牌"
+[ "$(ws_code "")" = 401 ] || fail "不带令牌应返回 401"
+[ "$(ws_code "?token=cdt_bad")" = 401 ] || fail "无效令牌应返回 401"
+[ "$(ws_code "?token=${TOK}")" = 101 ] || fail "有效令牌应返回 101"
+crossdesk-server-ctl token list | grep -q smoke || fail "令牌列表缺少 smoke"
+# 吊销后，已建立的连接应在 5 秒内断开。
+curl -sk --http1.1 -o /dev/null --max-time 30 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  "https://127.0.0.1:19099/?token=${TOK}" &
+HOLD=$!
+sleep 2
+kill -0 "$HOLD" 2>/dev/null || fail "吊销前连接已断开"
+crossdesk-server-ctl token revoke smoke > /dev/null || fail "吊销令牌失败"
+for _ in 1 2 3 4 5; do kill -0 "$HOLD" 2>/dev/null || break; sleep 1; done
+kill -0 "$HOLD" 2>/dev/null && fail "吊销后连接没有断开"
+wait "$HOLD" 2>/dev/null
+unset HOLD
+[ "$(ws_code "?token=${TOK}")" = 401 ] || fail "吊销后应返回 401"
+crossdesk-server-ctl token restore smoke > /dev/null || fail "恢复令牌失败"
+[ "$(ws_code "?token=${TOK}")" = 101 ] || fail "恢复后应返回 101"
+grep -qF "$TOK" /var/lib/crossdesk-server/logs/*.log && fail "日志里出现了完整令牌"
+grep -q '^CD_INTERNAL_KEY=[0-9a-f]\{64\}$' /etc/crossdesk-server/settings.env || fail "缺少内部密钥"
+# 通过本机第一个非回环 IPv4 地址验证内部密钥只对回环来源有效。
+EXT_IP="$(hostname -I 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/ && $i !~ /^127\./) { print $i; exit }}')"
+if [ -n "$EXT_IP" ]; then
+  KEY="$(sed -n 's/^CD_INTERNAL_KEY=//p' /etc/crossdesk-server/settings.env)"
+  code="$(curl -sk --max-time 3 -o /dev/null -w '%{http_code}' -H "X-CrossDesk-Internal-Key: ${KEY}" "https://${EXT_IP}:19099/api/admin/tokens")"
+  [ "$code" = 401 ] || fail "非回环来源带内部密钥应返回 401，实际为 ${code}"
+fi
+
 echo "== 5. set 关闭 Web 控制端：自动重启后 19098 不再监听，其余照常"
 crossdesk-server-ctl set web_port=0 < /dev/null > /tmp/set.log 2>&1 || { cat /tmp/set.log; fail "set 失败"; }
 grep -q "服务已重启" /tmp/set.log || { cat /tmp/set.log; fail "set 后应重启服务"; }
@@ -101,6 +142,20 @@ sleep 3
 listening 19098 t && fail "web_port=0 后 19098 不应监听"
 wait_listen 19099 t || fail "重启后信令端口没有监听"
 kill -0 "$RUNPID" 2>/dev/null || fail "restart 后前台 run 进程不应退出"
+
+crossdesk-server-ctl set allow_tokenless=on < /dev/null > /tmp/set-tokenless.log 2>&1 || { cat /tmp/set-tokenless.log; fail "开启无令牌连接失败"; }
+grep -q "服务已重启" /tmp/set-tokenless.log || { cat /tmp/set-tokenless.log; fail "set 后应重启服务"; }
+sleep 3
+wait_listen 19099 t || fail "重启后信令端口没有监听"
+[ "$(ws_code "")" = 101 ] || fail "开关打开后不带令牌应返回 101"
+[ "$(ws_code "?token=cdt_bad")" = 401 ] || fail "开关打开后无效令牌仍应返回 401"
+crossdesk-server-ctl info | grep -q '允许不带令牌' || fail "info 缺少警告"
+crossdesk-server-ctl set allow_tokenless=off turn_total_mbps=50 < /dev/null > /tmp/set-tokenless.log 2>&1 || { cat /tmp/set-tokenless.log; fail "关闭无令牌连接并设置总带宽失败"; }
+grep -q "服务已重启" /tmp/set-tokenless.log || { cat /tmp/set-tokenless.log; fail "set 后应重启服务"; }
+sleep 3
+wait_listen 19099 t || fail "重启后信令端口没有监听"
+wait_listen 23478 u || fail "重启后 TURN 端口没有监听"
+ps -u crossdesk -o args= | grep -E '(^|/)turnserver ' | grep -q -- '--bps-capacity=6250000' || fail "turnserver 没带总带宽限制"
 
 echo "== 6. SIGTERM：前台 run 停掉全部进程后以 0 退出"
 # 信号发给 cmd/main run 本身（systemd 也是这样）；RUNPID 是外层的 runuser，它自己收到信号会以 143 退出

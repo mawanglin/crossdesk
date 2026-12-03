@@ -75,6 +75,34 @@ sudo crossdesk-server-ctl info                                    # 客户端填
 - 管理后台：`https://<地址>:9099/admin`
 - Web 控制端：`https://<地址>:9098/`
 
+## 访问令牌
+
+服务器默认**只接受带有效访问令牌的客户端**：没有令牌，或令牌无效、已吊销，连接时就会被拒绝（HTTP 401），拿不到信令和中继。
+
+```bash
+sudo crossdesk-server-ctl token add "Cob 的手机"     # 新建并显示令牌
+sudo crossdesk-server-ctl token list                 # 列表
+sudo crossdesk-server-ctl token revoke "Cob 的手机"  # 吊销：用它的设备立即断开
+```
+
+- 新版客户端：在“自定义服务器”的“访问令牌”里填写。
+- 官方原版客户端：把服务器地址写成 `desk.example.com/?token=<令牌>`。
+- 同一 IP 10 分钟内令牌校验失败 30 次，封禁 10 分钟。
+- 临时允许不带令牌的客户端（不建议）：`sudo crossdesk-server-ctl set allow_tokenless=on`。
+
+## 限流
+
+| 配置 | 含义 | 默认 |
+|---|---|---|
+| `turn_session_mbps` | 单个中继会话带宽上限（Mbps），0 不限 | 0 |
+| `turn_total_mbps` | 中继总带宽上限（Mbps），0 不限 | 0 |
+| `turn_device_quota` | 每份中继凭据同时占用的分配数，0 不限 | 10 |
+| `turn_total_quota` | 中继分配总数，0 不限 | 200 |
+| `max_connections` | 信令最大连接数 | 500 |
+| `conn_per_ip_per_min` | 每 IP 每分钟新建连接数（20–10000） | 60 |
+
+例如上行 100M 的家庭宽带：`sudo crossdesk-server-ctl set turn_total_mbps=60`。
+
 ## Web 控制端的登录密码
 
 Web 控制端只是一个网页版客户端：打开页面后，要连某台设备仍然必须输入它的设备 ID 和连接密码。

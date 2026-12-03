@@ -13,7 +13,7 @@ CD_USER="${CD_USER:-crossdesk}"
 SERVICE=crossdesk-server
 
 export TRIM_APPDEST="$CD_PREFIX" TRIM_PKGVAR="$CD_VAR" CD_SETTINGS_FILE="${CD_ETC}/settings.env" CD_PLATFORM=linux
-# shellcheck source=../crossdesk-server/cmd/common.sh
+# shellcheck source=../crossdesk-server/cmd/common.sh disable=SC1091
 . "${CD_PREFIX}/cmd/common.sh"
 MAIN="${CD_PREFIX}/cmd/main"
 PROXY="${BIN}/crossdesk-fnos-proxy"
@@ -69,6 +69,16 @@ usage() {
     --cert-file 路径 --key-file 路径   file 模式的证书（fullchain）和私钥，需对 ${CD_USER} 用户可读
     --admin-user 用户名 --admin-pass 密码   管理后台账号（都留空则不启用管理后台）
   set key=value ...      修改配置并重启服务，key 同上去掉 -- 并把 - 换成 _，如 signal_port=9443
+    allow_tokenless=on|off   是否允许不带令牌的客户端连接
+    turn_session_mbps、turn_total_mbps、turn_device_quota、turn_total_quota
+    max_connections、conn_per_ip_per_min
+
+访问令牌
+  token list                      列出访问令牌
+  token add <名称>                 新建令牌并显示
+  token show <名称|id|前缀>         显示完整令牌
+  token revoke|restore|delete <名称|id|前缀>
+  token devices <名称|id|前缀>      查看该令牌登录过的设备
 
 服务
   start | stop | restart | status | enable | disable
@@ -90,6 +100,13 @@ opt_key() {
     cert_file) echo CD_CERT_FILE ;;       key_file) echo CD_KEY_FILE ;;
     admin_user) echo CD_ADMIN_USER ;;     admin_pass) echo CD_ADMIN_PASS ;;
     web_user) echo CD_WEB_USER ;;         web_pass) echo CD_WEB_PASS ;;
+    allow_tokenless) echo CD_ALLOW_TOKENLESS ;;
+    turn_session_mbps) echo CD_TURN_SESSION_MBPS ;;
+    turn_total_mbps) echo CD_TURN_TOTAL_MBPS ;;
+    turn_device_quota) echo CD_TURN_DEVICE_QUOTA ;;
+    turn_total_quota) echo CD_TURN_TOTAL_QUOTA ;;
+    max_connections) echo CD_MAX_CONNECTIONS ;;
+    conn_per_ip_per_min) echo CD_CONN_PER_IP_PER_MIN ;;
     *) return 1 ;;
   esac
 }
@@ -107,6 +124,12 @@ parse_opts() {
     esac
     k="${k#--}"; k="${k//-/_}"
     key="$(opt_key "$k")" || die "未知配置项：${k}"
+    if [ "$key" = CD_ALLOW_TOKENLESS ]; then
+      case "$v" in
+        on|yes|true) v=1 ;;
+        off|no|false) v=0 ;;
+      esac
+    fi
     OPTS[$key]="$v"
   done
 }
@@ -137,6 +160,22 @@ restart_if_active() {
   elif ! has_systemd && as_service_user "$MAIN" status >/dev/null 2>&1; then
     as_service_user "$MAIN" restart && echo "服务已重启"
   fi
+}
+
+signal_is_running() {
+  if has_systemd; then
+    systemctl is-active --quiet "$SERVICE"
+  else
+    local pid
+    [ "$(cat "${RUN_DIR}/crossdesk_server.state" 2>/dev/null)" = running ] &&
+      pid="$(cat "${RUN_DIR}/crossdesk_server.pid" 2>/dev/null)" &&
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
+  fi
+}
+
+cmd_token() {
+  is_root || die "需要 root"
+  "$PROXY" token "$SETTINGS" "$@"
 }
 
 cmd_init() {
@@ -182,10 +221,24 @@ cmd_init() {
   fix_owner
   echo "配置已保存到 ${SETTINGS}"
   check_cert_readable
-  cmd_info
-  if has_systemd; then
+  if signal_is_running; then
+    local token_output
+    if token_output="$(cmd_token add 默认 2>&1)"; then
+      printf '%s\n' "$token_output"
+    elif [ "$token_output" != "错误：名称已被使用" ]; then
+      die "创建默认访问令牌失败：${token_output}"
+    fi
+    cmd_info
+  else
+    cmd_info
     echo
-    echo "启动服务：sudo systemctl enable --now ${SERVICE}"
+    echo "服务启动后创建第一个访问令牌："
+    if has_systemd; then
+      echo "  sudo systemctl enable --now ${SERVICE}"
+    else
+      echo "  sudo crossdesk-server-ctl start"
+    fi
+    echo "  sudo crossdesk-server-ctl token add 默认"
   fi
 }
 
@@ -211,6 +264,11 @@ cmd_info() {
   if [ "$CD_CERT_SOURCE" = selfsigned ] || [ ! -f "${CERT_DIR}/.ext-from" ]; then
     echo "  使用自签证书：客户端需要粘贴根证书，运行 sudo $(basename "$0") ca 查看"
   fi
+  if [ "$CD_ALLOW_TOKENLESS" = 1 ]; then
+    echo "⚠ 当前允许不带令牌的客户端连接，任何人都能使用本服务器。关闭：crossdesk-server-ctl set allow_tokenless=0"
+  fi
+  echo "访问令牌：$("$PROXY" token "$SETTINGS" list 2>/dev/null | grep -c ' 有效 ' || true) 个有效（crossdesk-server-ctl token list 查看）"
+  echo "客户端在「访问令牌」里填令牌；官方原版客户端把地址写成 ${CD_PUBLIC_HOST}/?token=<令牌>"
   if [ -n "$CD_ADMIN_USER" ]; then
     echo "管理后台：https://${hp}:${CD_SIGNAL_PORT}/admin"
   else
@@ -273,6 +331,7 @@ svc() {
 case "${1:-}" in
   init)  shift; cmd_init "$@" ;;
   set)   shift; cmd_set "$@" ;;
+  token) shift; cmd_token "$@" ;;
   run)
     [ -f "$SETTINGS" ] || die "尚未初始化，请先运行：sudo $(basename "$0") init"
     exec "$MAIN" run ;;
