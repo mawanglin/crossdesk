@@ -75,13 +75,15 @@
 |---|---|---|
 | GET | `/api/admin/tokens` | 列表（含明文令牌、状态、时间、最后使用 IP、设备数）和最近 24 小时的拒绝统计 |
 | POST | `/api/admin/tokens` `{name}` | 新建，返回完整记录 |
-| PATCH | `/api/admin/tokens/{id}` `{name}` | 改名 |
-| POST | `/api/admin/tokens/{id}/revoke` | 吊销，并断开在线连接 |
+| POST | `/api/admin/tokens/{id}/rename` `{name}` | 改名 |
+| POST | `/api/admin/tokens/{id}/revoke` | 吊销并断开在线连接 |
 | POST | `/api/admin/tokens/{id}/restore` | 恢复 |
-| DELETE | `/api/admin/tokens/{id}` | 删除，并断开在线连接 |
+| POST | `/api/admin/tokens/{id}/delete` | 删除并断开在线连接 |
 | GET | `/api/admin/tokens/{id}/devices` | 该令牌登录过的设备（设备 ID、首次和最后出现时间、当前是否在线） |
 
-错误统一返回 `{"error": "<中文说明>"}`，名称重复返回 409，找不到返回 404。
+改动类接口只用 POST，因为上游按方法把非 POST 请求分到只读数据库。
+
+错误统一返回 `{"error":"<代码>","message":"<中文说明>"}`，其中 `error` 为英文错误代码。名称重复返回 409，找不到返回 404。
 
 ### 4.6 新的服务端环境变量（由 `cmd/main` 从 `settings.env` 转交）
 
@@ -102,12 +104,12 @@
 | `CD_ALLOW_TOKENLESS` | 允许不带令牌的客户端 | 服务端环境变量 | `0` |
 | `CD_TURN_SESSION_MBPS` | 单个中继会话带宽上限（Mbps） | coturn `--max-bps`（换算成字节/秒 = Mbps × 125000） | 0 = 不限 |
 | `CD_TURN_TOTAL_MBPS` | 中继总带宽上限（Mbps） | coturn `--bps-capacity`（同样换算） | 0 = 不限 |
-| `CD_TURN_DEVICE_QUOTA` | 每台设备同时占用的中继分配数 | coturn `--user-quota`（TURN 用户名按设备 ID 生成） | 10 |
+| `CD_TURN_DEVICE_QUOTA` | 每份中继凭据（用户名 = 过期时间:设备 ID）同时占用的分配数 | coturn `--user-quota`（按 TURN 用户名计数） | 10 |
 | `CD_TURN_TOTAL_QUOTA` | 中继分配总数 | coturn `--total-quota` | 200 |
 | `CD_MAX_CONNECTIONS` | 信令同时在线连接数 | 服务端环境变量 | 500 |
 | `CD_CONN_PER_IP_PER_MIN` | 每 IP 每分钟新建连接数 | 服务端环境变量 | 60 |
 
-- 校验：带宽 0–100000 的整数；配额 0–100000（0 表示不限，只对两个带宽项和两个配额项有意义）；`CD_MAX_CONNECTIONS` 1–100000；`CD_CONN_PER_IP_PER_MIN` 1–10000。
+- 校验：带宽 0–100000 的整数；配额 0–100000（0 表示不限，只对两个带宽项和两个配额项有意义）；`CD_MAX_CONNECTIONS` 1–100000；`CD_CONN_PER_IP_PER_MIN` 20–10000（上游会把小于 20 的值抬到 20）。
 - 值为 0 时不向 coturn 传对应参数。
 - 飞牛版 `cmd/main` 启动服务前执行 `ulimit -n "$(ulimit -H -n)"`，把文件数软上限提到硬上限。Linux 版的 systemd 服务已经是 `LimitNOFILE=65535`。
 
