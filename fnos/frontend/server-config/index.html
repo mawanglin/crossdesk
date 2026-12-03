@@ -31,6 +31,21 @@
       <p id="admin-off" class="muted" hidden>管理后台未启用：在下面填写管理后台的用户名和密码后保存。</p>
     </section>
 
+    <section class="card" id="tokens-card">
+      <h2>访问令牌</h2>
+      <p id="tokens-banner" class="warn" hidden></p>
+      <p class="muted">每个人或每台设备一个令牌，在客户端“自定义服务器”的“访问令牌”里填写。
+        官方原版客户端可以把令牌写进服务器地址：<code id="tokens-example">—</code></p>
+      <p class="muted">最近 24 小时被拒绝的连接：<span id="tokens-rejected">—</span></p>
+      <form id="tokens-form" class="row">
+        <label>新令牌名称<input id="tokens-name" maxlength="64" placeholder="例如 Cob 的手机" autocomplete="off"></label>
+        <button type="submit">新建</button>
+      </form>
+      <table class="tokens"><thead><tr><th>名称</th><th>令牌</th><th>状态</th><th>最后使用</th><th>设备</th><th></th></tr></thead>
+        <tbody id="tokens-rows"></tbody></table>
+      <p id="tokens-admin-only" class="warn" hidden>需要飞牛管理员才能查看和管理令牌。</p>
+    </section>
+
     <section class="card">
       <h2>设置</h2>
       <p id="admin-only" class="warn" hidden>需要飞牛管理员才能修改设置。</p>
@@ -61,6 +76,20 @@
         <div class="row">
           <label>管理后台用户名<input id="CD_ADMIN_USER" autocomplete="off"></label>
           <label>管理后台密码<input id="CD_ADMIN_PASS" type="password" autocomplete="new-password"></label>
+        </div>
+        <h3>访问控制与限流</h3>
+        <label class="check"><input id="CD_ALLOW_TOKENLESS" type="checkbox"> 允许不带令牌的客户端连接（不建议，打开后任何人都能使用本服务器）</label>
+        <div class="row">
+          <label>单个中继会话带宽上限（Mbps，0 不限）<input id="CD_TURN_SESSION_MBPS" inputmode="numeric"></label>
+          <label>中继总带宽上限（Mbps，0 不限）<input id="CD_TURN_TOTAL_MBPS" inputmode="numeric"></label>
+        </div>
+        <div class="row">
+          <label>每份中继凭据的分配数（0 不限）<input id="CD_TURN_DEVICE_QUOTA" inputmode="numeric"></label>
+          <label>中继分配总数（0 不限）<input id="CD_TURN_TOTAL_QUOTA" inputmode="numeric"></label>
+        </div>
+        <div class="row">
+          <label>信令最大连接数（1–100000）<input id="CD_MAX_CONNECTIONS" inputmode="numeric"></label>
+          <label>每 IP 每分钟新建连接数（20–10000）<input id="CD_CONN_PER_IP_PER_MIN" inputmode="numeric"></label>
         </div>
         <p class="muted">用户名和密码都留空表示不启用管理后台。保存后服务会自动重启，已连接的会话会短暂中断。</p>
         <button type="submit">保存</button>

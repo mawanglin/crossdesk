@@ -45,3 +45,9 @@ pre { max-height: 320px; overflow: auto; background: var(--bg); border: 1px soli
 #toast.bad { color: var(--bad); }
 [hidden] { display: none !important; }
 textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+
+table.tokens { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+table.tokens td, table.tokens th { padding: 6px 4px; text-align: left; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+table.tokens .mono { font-family: ui-monospace, monospace; word-break: break-all; }
+button.small { padding: 2px 8px; font-size: 12px; margin: 0 4px 4px 0; }
+label.check { display: flex; gap: 8px; align-items: center; }
