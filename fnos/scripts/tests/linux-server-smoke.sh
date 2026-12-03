@@ -77,6 +77,7 @@ echo "$resp" | grep -qi '^set-cookie: cd_admin_session=' || fail "登录应下�
 js="$(curl -sf --cacert /tmp/ca.crt https://127.0.0.1:19098/config.js)" || fail "Web 控制端 config.js 取不到"
 echo "$js" | grep -q 'wss://127.0.0.1:19099' || fail "config.js 应指向 wss://127.0.0.1:19099：$js"
 curl -sf --cacert /tmp/ca.crt https://127.0.0.1:19098/ | grep -qi '<html' || fail "Web 控制端首页取不到"
+grep -Fq 'id="access-token"' /opt/crossdesk-server/share/web-client/index.html || fail "安装的 Web 控制端缺少访问令牌输入框"
 code="$(curl -s -o /dev/null -w '%{http_code}' --cacert /tmp/ca.crt https://127.0.0.1:19098/assets/)"
 [ "$code" = 404 ] || fail "Web 控制端不应列目录（$code）"
 crossdesk-server-ctl status > /tmp/status.log 2>&1 || { cat /tmp/status.log; fail "status 应返回 0"; }
@@ -159,9 +160,10 @@ ps -u crossdesk -o args= | grep -E '(^|/)turnserver ' | grep -q -- '--bps-capaci
 
 echo "== 6. SIGTERM：前台 run 停掉全部进程后以 0 退出"
 # 信号发给 cmd/main run 本身（systemd 也是这样）；RUNPID 是外层的 runuser，它自己收到信号会以 143 退出
-MAINPID="$(pgrep -u crossdesk -f 'cmd/main run' | head -1)"
+MAINPID="$(pgrep -P "$RUNPID" -u crossdesk -f 'cmd/main run')"
 [ -n "$MAINPID" ] || fail "找不到 cmd/main run 进程"
-kill -TERM "$MAINPID"; wait "$RUNPID"; rc=$?
+kill -TERM "$MAINPID" || fail "无法向 cmd/main run 发送 SIGTERM"
+wait "$RUNPID"; rc=$?
 [ "$rc" = 0 ] || fail "run 应以 0 退出，实际 $rc"
 sleep 1
 pgrep -u crossdesk > /dev/null && { ps -u crossdesk -o pid,args; fail "停止后还有 crossdesk 进程"; }

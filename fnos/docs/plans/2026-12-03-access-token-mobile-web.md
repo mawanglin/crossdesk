@@ -451,24 +451,24 @@ git commit -m "[fnos] web client: access token field and token-suspect stop (pat
 
 Web 控制端随服务端一起分发，所以服务端要重新打包。
 
-- [ ] **步骤 1：版本号**
+- [x] **步骤 1：版本号**
 
 `fnos/crossdesk-server/manifest` 的 `version` 改为 `1.7.8-cob.11`（通用 Linux 包的版本号如果单独存放，一并修改：`grep -rn "1.7.8-cob.10" fnos --include=*.sh --include=manifest --include=*.md`）。
 
-- [ ] **步骤 2：打包**
+- [x] **步骤 2：打包**
 
 运行：`bash fnos/scripts/build.sh server && bash fnos/scripts/build.sh linux-server`
 预期：产出 `fnos/dist/fnos/crossdesk-server-1.7.8-cob.11.fpk` 和 `fnos/dist/linux/` 下 cob.11 的 deb、rpm、tar.gz（amd64、arm64 各一份）。打包脚本会自动只保留最新 2 个版本，并在输出里列出删掉的旧包，要把删除情况汇报给用户。
 
-- [ ] **步骤 3：冒烟测试**
+- [x] **步骤 3：冒烟测试**
 
 运行：`bash fnos/scripts/tests/linux-server-smoke.sh`，组合与 cob.10 相同（Debian 12 deb；Debian 11 deb 和 tar.gz；Rocky 9 rpm 和 tar.gz）。另外检查装好后 `/opt/crossdesk-server/share/web-client/index.html` 里有 `id="access-token"`。
 
-- [ ] **步骤 4：Web 控制端的浏览器实测**
+- [x] **步骤 4：Web 控制端的浏览器实测**
 
 本机如果有 Chromium（`which chromium chromium-browser google-chrome`），就用无头模式加 Puppeteer 或 `--remote-debugging-port` 打开装好的 Web 控制端，填入有效令牌和错误令牌，各截图一张，确认提示文字。如果没有浏览器，就在最终报告里写明，由用户在 NAS 升级后用电脑浏览器实测。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add fnos/crossdesk-server/manifest && git commit -m "[fnos] server: 1.7.8-cob.11 (web client access token)"
@@ -478,7 +478,7 @@ git add fnos/crossdesk-server/manifest && git commit -m "[fnos] server: 1.7.8-co
 
 ### 任务 6：CI 编译手机端（Claude 执行）
 
-- [ ] **步骤 1：推送并触发**
+- [x] **步骤 1：推送并触发**
 
 推送到全部远端（遵守推送规则）。最后一个提交的信息里带 `[skip ci]`，避免按默认版本号自动跑一遍。然后手动触发 `build.yml`（`desktop_version=1.7.8`、`patch=2`），产物版本为 `v1.7.8-2-<日期>`，对应 cob.2。安卓、iOS 由 `build.yml` 里的 `build-android`、`build-ios` 任务编译（第一份 CI 已证实会产出 `crossdesk-android-arm64-unsigned-*`、`crossdesk-ios-arm64-unsigned-*`）。
 
@@ -490,11 +490,11 @@ git add fnos/crossdesk-server/manifest && git commit -m "[fnos] server: 1.7.8-co
 
 ### 任务 7：出包（Claude 执行）
 
-- [ ] **步骤 1：安卓签名工具**
+- [x] **步骤 1：安卓签名工具**
 
-本机有 Java 和 keytool，没有 `apksigner`。下载 Android build-tools（`https://dl.google.com/android/repository/build-tools_r35-linux.zip`，以 Google 仓库清单里的实际文件名为准），解压到 `/config/.local/android-build-tools/`，确认 `apksigner --version` 能运行。
+使用本机 `/config/.local/android-build-tools/android-16/` 的 Android Build Tools 36.1.0，已用 CI 的 APK 验证 `zipalign` 和 `apksigner`。
 
-- [ ] **步骤 2：自用签名密钥**
+- [x] **步骤 2：自用签名密钥**
 
 ```bash
 mkdir -p /config/.local/crossdesk-signing && chmod 700 /config/.local/crossdesk-signing
@@ -505,11 +505,11 @@ keytool -genkeypair -keystore /config/.local/crossdesk-signing/android.p12 -stor
 
 `android.pass` 用 `openssl rand -base64 24` 生成，权限 600。密钥和密码只放在这个目录里，**不进仓库、不进文档**。以后升级安装包必须使用同一把密钥，这一点要告诉用户，并建议用户自己另外备份这两个文件。
 
-- [ ] **步骤 3：整理脚本 `fnos/scripts/collect-clients.sh`**
+- [x] **步骤 3：整理脚本 `fnos/scripts/collect-clients.sh`**
 
 参数是 CI 的运行 ID 和版本号（例如 `v1.7.8-2-20261204`）。脚本做这些事：
 1. 用 GitHub API 下载该运行的产物：Windows 安装包和便携版、macOS arm64/x64、Linux amd64/arm64（deb）、安卓 unsigned、iOS unsigned，每个放进单独的空目录解压；
-2. 安卓：先 `zipalign -p 4`，再用 `apksigner sign --ks .../android.p12 --ks-pass file:.../android.pass` 签名，最后 `apksigner verify`；
+2. 安卓：先 `zipalign -P 16 4` 保持 CI 要求的 16 KB 原生库对齐，再用 `apksigner sign --ks .../android.p12 --ks-pass file:.../android.pass` 签名，最后验证签名和对齐；
 3. iOS：如果产物已经是 `.ipa` 就直接用；如果是 `.app`，就打成 `Payload/CrossDesk.app` 结构的 `.ipa`；
 4. 全部放到 `fnos/dist/clients/<版本>/`，生成 `SHA256SUMS`；
 5. 保留最新 2 个版本目录，删除更旧的目录，并打印删除了哪些。
@@ -528,4 +528,23 @@ keytool -genkeypair -keystore /config/.local/crossdesk-signing/android.p12 -stor
 
 ## 出包记录
 
-（任务 7 完成后填写。）
+- 服务端 `1.7.8-cob.11` 已生成一个飞牛 FPK，以及 amd64、arm64 的 deb、rpm、tar.gz。包目录保留了 `cob.10` 与 `cob.11`。
+- amd64 的五组冒烟测试均通过，覆盖 Debian 12 的 deb、Debian 11 的 deb 和 tar.gz，以及 Rocky 9 的 rpm 和 tar.gz。五组均检查了安装后的 Web 令牌输入框、握手鉴权、配置重启和卸载。
+- Chrome 实测使用安装在 Debian 12 测试环境的 `cob.11`。错误令牌在三次握手失败后显示提示并停止重连。改用有效令牌后信令握手返回 101，连接按钮恢复可用。截图在 `fnos/dist/verification/`。
+- `fnos` 的 `084fe256` 已同步到五个配置的推送远端。GitHub Actions 手动构建输入为 `desktop_version=1.7.8`、`patch=2`。安卓与 iOS 的编译任务均通过。[CI 运行记录](https://github.com/mawanglin/crossdesk/actions/runs/47087493002)
+
+- Windows x64、Linux amd64/arm64、macOS x64 的构建通过。macOS arm64 前两次任务均因未分配托管 runner 而取消，已提交第三次尝试。
+- 下表的 10 个文件已下载到 `fnos/dist/clients/v1.7.8-2-20261203-partial/` 并通过 SHA-256 验证。安卓 APK 已校验签名和 16 KB 对齐。iOS IPA 需签名后安装。鸿蒙 HAP 等待 DevEco 工具。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `crossdesk-android-arm64-signed-v1.7.8-2-20261203.apk` | 29671586 | `07bfca2b1ba6027c21015ab02f60938afb60380c01ea6c168e3d3d5400b7c870` |
+| `crossdesk-ios-arm64-unsigned-v1.7.8-20261203.ipa` | 9875398 | `44b3aa77359ebc2e28d233334223997531573e23355a0701e7f0c10de00ec29e` |
+| `crossdesk-ios-arm64-unsigned-v1.7.8-20261203.zip` | 14097247 | `1e5a1dff1bbf21ce8add4e8863ed4cb5da2845e9e93739df064b265c56ced2ae` |
+| `crossdesk-linux-amd64-v1.7.8-2-20261203.deb` | 22544076 | `29f5b61aad8a942ac6b7a8cbf88c3157b71850b7662adfd1233b6ea6855a70e6` |
+| `crossdesk-linux-arm64-v1.7.8-2-20261203.deb` | 20753336 | `d17dab0ee553a650a7e107fc12114905722361a32592b8ce112a1dfb2a0204b6` |
+| `crossdesk-macos-x64-v1.7.8-2-20261203.pkg` | 31281067 | `49d436ccac5d26b05bbea917fc88a637dc5a30d32a5d4c4543d279181ef120ef` |
+| `crossdesk-virtual-desktop-xfce-linux-amd64-v1.7.8-2-20261203.deb` | 22544132 | `caceaa3a7a830c76d8fe7957cf926739b9872aba333a929e30569cc902824a6f` |
+| `crossdesk-virtual-desktop-xfce-linux-arm64-v1.7.8-2-20261203.deb` | 20753388 | `fdf0990d59db4031afcda98a653df688e24df75f1c180bf13763fd1d295b3d8b` |
+| `crossdesk-win-x64-portable-v1.7.8-2-20261203.zip` | 28369318 | `c2e7020c273d46f6968dc23201a584312e5798f250ca93556b425c7720ce0193` |
+| `crossdesk-win-x64-v1.7.8-2-20261203.exe` | 20214772 | `9d43fee9c2d2f21f9bf60f52fb677b5530654ee87333f63949d308ade52afec7` |
