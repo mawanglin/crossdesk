@@ -533,7 +533,7 @@ keytool -genkeypair -keystore /config/.local/crossdesk-signing/android.p12 -stor
 - Chrome 实测使用安装在 Debian 12 测试环境的 `cob.11`。错误令牌在三次握手失败后显示提示并停止重连。改用有效令牌后信令握手返回 101，连接按钮恢复可用。截图在 `fnos/dist/verification/`。
 - `fnos` 的 `084fe256` 已同步到五个配置的推送远端。GitHub Actions 手动构建输入为 `desktop_version=1.7.8`、`patch=2`。安卓与 iOS 的编译任务均通过。[CI 运行记录](https://github.com/mawanglin/crossdesk/actions/runs/47087493002)
 
-- Windows x64、Linux amd64/arm64、macOS x64 的构建通过。macOS arm64 前两次任务均因未分配托管 runner 而取消，已提交第三次尝试。
+- Windows x64、Linux amd64/arm64、macOS x64 的构建通过。macOS arm64 在首次运行及两次单项重跑中都因托管 runner 容量不足而取消，编译未启动。因该产物缺失，完整整理目录尚未生成。
 - 下表的 10 个文件已下载到 `fnos/dist/clients/v1.7.8-2-20261203-partial/` 并通过 SHA-256 验证。安卓 APK 已校验签名和 16 KB 对齐。iOS IPA 需签名后安装。鸿蒙 HAP 等待 DevEco 工具。
 
 | 文件 | 字节 | SHA-256 |
