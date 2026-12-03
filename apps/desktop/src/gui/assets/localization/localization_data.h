@@ -614,6 +614,10 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"显示帧率", {"显示帧率", "Display FPS", "FPS показа", "顯示幀率", "表示 FPS", "표시 FPS", "Anzeige-FPS", "FPS affichés", "FPS mostrados", "FPS exibidos", "Görüntü FPS", "קצב תצוגה"}},
   {"解码帧率", {"解码帧率", "Decode FPS", "FPS декодирования", "解碼幀率", "デコード FPS", "디코딩 FPS", "Dekodier-FPS", "FPS décodés", "FPS decodificados", "FPS decodificados", "Çözme FPS", "קצב פענוח"}},
   {"目标帧率", {"目标帧率", "Target FPS", "Целевой FPS", "目標幀率", "目標 FPS", "목표 FPS", "Ziel-FPS", "FPS cibles", "FPS objetivo", "FPS alvo", "Hedef FPS", "קצב יעד"}},
+  {"访问令牌", {"访问令牌", "Access token", "Токен доступа", "存取權杖", "アクセストークン", "액세스 토큰", "Zugriffstoken", "Jeton d’accès", "Token de acceso", "Token de acesso", "Erişim belirteci", "אסימון גישה"}},
+  {"访问令牌（可选）", {"访问令牌（可选）", "Access token (optional)", "Токен доступа (необязательно)", "存取權杖（選填）", "アクセストークン（任意）", "액세스 토큰(선택 사항)", "Zugriffstoken (optional)", "Jeton d’accès (facultatif)", "Token de acceso (opcional)", "Token de acesso (opcional)", "Erişim belirteci (isteğe bağlı)", "אסימון גישה (אופציונלי)"}},
+  {"访问令牌无效或缺失，请在设置里检查", {"访问令牌无效或缺失，请在设置里检查", "Access token invalid or missing. Check it in settings.", "Токен доступа недействителен или отсутствует. Проверьте его в настройках.", "存取權杖無效或缺少，請在設定中檢查。", "アクセストークンが無効か、入力されていません。設定を確認してください。", "액세스 토큰이 유효하지 않거나 누락되었습니다. 설정에서 확인하세요.", "Das Zugriffstoken ist ungültig oder fehlt. Prüfen Sie es in den Einstellungen.", "Le jeton d’accès est invalide ou manquant. Vérifiez-le dans les paramètres.", "El token de acceso no es válido o falta. Compruébalo en la configuración.", "O token de acesso é inválido ou está ausente. Verifique-o nas configurações.", "Erişim belirteci geçersiz veya eksik. Ayarlardan kontrol edin.", "אסימון הגישה אינו תקין או חסר. יש לבדוק אותו בהגדרות."}},
+  {"令牌被拒", {"令牌被拒", "Token rejected", "Токен отклонён", "權杖遭拒", "トークンが拒否されました", "토큰이 거부됨", "Token abgelehnt", "Jeton refusé", "Token rechazado", "Token rejeitado", "Belirteç reddedildi", "האסימון נדחה"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -930,6 +934,10 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"host_offline", "后台主机离线"},
   {"host_checking", "正在获取后台主机状态"},
   {"host_other_session", "后台主机位于其他 Windows 会话"},
+  {"server_access_token", "访问令牌（可选）"},
+  {"signal_unauthorized", "访问令牌无效或缺失，请在设置里检查"},
+  {"console_unauthorized", "令牌被拒"},
+  {"console_setting_access_token", "访问令牌"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1489,7 +1497,11 @@ inline constexpr const char* kSlintLiterals[] = {
   X(host_online) \
   X(host_offline) \
   X(host_checking) \
-  X(host_other_session)
+  X(host_other_session) \
+  X(server_access_token) \
+  X(signal_unauthorized) \
+  X(console_unauthorized) \
+  X(console_setting_access_token)
 
 }  // namespace localization
 }  // namespace crossdesk

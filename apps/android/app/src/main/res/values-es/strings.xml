@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Toca para seleccionar, pellizca para cambiar el tamaño y vuelve a tocar para editar"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Cambiar tamaño"</string>
     <string name="text_755651185711f539" formatted="false">"Toque nativo"</string>
+    <string name="text_7013328537a0f605" formatted="false">"Token de acceso"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"Token de acceso (opcional)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"El token de acceso no es válido o falta. Compruébalo en la configuración."</string>
 </resources>

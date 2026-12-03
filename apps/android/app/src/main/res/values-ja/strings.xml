@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"タップで選択、ピンチでサイズ変更、もう一度タップで編集"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"サイズを変更"</string>
     <string name="text_755651185711f539" formatted="false">"ネイティブタッチ"</string>
+    <string name="text_7013328537a0f605" formatted="false">"アクセストークン"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"アクセストークン（任意）"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"アクセストークンが無効か、入力されていません。設定を確認してください。"</string>
 </resources>

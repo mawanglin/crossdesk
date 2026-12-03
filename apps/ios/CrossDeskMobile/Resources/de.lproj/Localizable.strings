@@ -401,3 +401,6 @@
 "轻点选中，双指缩放，再点编辑" = "Antippen zum Auswählen, mit zwei Fingern skalieren, erneut antippen zum Bearbeiten";
 "调整大小" = "Größe ändern";
 "原生触控" = "Native Touch-Eingabe";
+"访问令牌" = "Zugriffstoken";
+"访问令牌（可选）" = "Zugriffstoken (optional)";
+"访问令牌无效或缺失，请在设置里检查" = "Das Zugriffstoken ist ungültig oder fehlt. Prüfen Sie es in den Einstellungen.";

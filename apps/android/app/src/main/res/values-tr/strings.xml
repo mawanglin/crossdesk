@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Boyutu değiştir"</string>
     <string name="text_755651185711f539" formatted="false">"Yerel dokunma"</string>
+    <string name="text_7013328537a0f605" formatted="false">"Erişim belirteci"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"Erişim belirteci (isteğe bağlı)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"Erişim belirteci geçersiz veya eksik. Ayarlardan kontrol edin."</string>
 </resources>

@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Tap to select, pinch to resize, tap again to edit"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Resize"</string>
     <string name="text_755651185711f539" formatted="false">"Native touch"</string>
+    <string name="text_7013328537a0f605" formatted="false">"Access token"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"Access token (optional)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"Access token invalid or missing. Check it in settings."</string>
 </resources>

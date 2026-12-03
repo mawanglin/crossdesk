@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"轻点选中，双指缩放，再点编辑"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"调整大小"</string>
     <string name="text_755651185711f539" formatted="false">"原生触控"</string>
+    <string name="text_7013328537a0f605" formatted="false">"访问令牌"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"访问令牌（可选）"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"访问令牌无效或缺失，请在设置里检查"</string>
 </resources>

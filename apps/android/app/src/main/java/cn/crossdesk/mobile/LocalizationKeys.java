@@ -431,6 +431,9 @@ final class LocalizationKeys {
         IDS.put("轻点选中，双指缩放，再点编辑", R.string.text_ad676972388dd903);
         IDS.put("调整大小", R.string.text_ca7c055606bf477e);
         IDS.put("原生触控", R.string.text_755651185711f539);
+        IDS.put("访问令牌", R.string.text_7013328537a0f605);
+        IDS.put("访问令牌（可选）", R.string.text_5634fad05aace36c);
+        IDS.put("访问令牌无效或缺失，请在设置里检查", R.string.text_97d27c042c95842f);
     }
     private LocalizationKeys() {}
 }

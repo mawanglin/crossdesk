@@ -401,3 +401,6 @@
 "轻点选中，双指缩放，再点编辑" = "Touchez pour sélectionner, pincez pour redimensionner, retouchez pour modifier";
 "调整大小" = "Redimensionner";
 "原生触控" = "Tactile natif";
+"访问令牌" = "Jeton d’accès";
+"访问令牌（可选）" = "Jeton d’accès (facultatif)";
+"访问令牌无效或缺失，请在设置里检查" = "Le jeton d’accès est invalide ou manquant. Vérifiez-le dans les paramètres.";

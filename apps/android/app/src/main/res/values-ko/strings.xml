@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"탭하여 선택하고 두 손가락으로 크기를 조절하세요. 다시 탭하면 편집합니다"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"크기 조절"</string>
     <string name="text_755651185711f539" formatted="false">"네이티브 터치"</string>
+    <string name="text_7013328537a0f605" formatted="false">"액세스 토큰"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"액세스 토큰(선택 사항)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"액세스 토큰이 유효하지 않거나 누락되었습니다. 설정에서 확인하세요."</string>
 </resources>

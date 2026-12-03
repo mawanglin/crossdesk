@@ -401,3 +401,6 @@
 "轻点选中，双指缩放，再点编辑" = "Tap to select, pinch to resize, tap again to edit";
 "调整大小" = "Resize";
 "原生触控" = "Native touch";
+"访问令牌" = "Access token";
+"访问令牌（可选）" = "Access token (optional)";
+"访问令牌无效或缺失，请在设置里检查" = "Access token invalid or missing. Check it in settings.";

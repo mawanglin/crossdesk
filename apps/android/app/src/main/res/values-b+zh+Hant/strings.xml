@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"輕點選取，雙指縮放，再點編輯"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"調整大小"</string>
     <string name="text_755651185711f539" formatted="false">"原生觸控"</string>
+    <string name="text_7013328537a0f605" formatted="false">"存取權杖"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"存取權杖（選填）"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"存取權杖無效或缺少，請在設定中檢查。"</string>
 </resources>

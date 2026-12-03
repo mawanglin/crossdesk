@@ -401,3 +401,6 @@
 "轻点选中，双指缩放，再点编辑" = "Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun";
 "调整大小" = "Boyutu değiştir";
 "原生触控" = "Yerel dokunma";
+"访问令牌" = "Erişim belirteci";
+"访问令牌（可选）" = "Erişim belirteci (isteğe bağlı)";
+"访问令牌无效或缺失，请在设置里检查" = "Erişim belirteci geçersiz veya eksik. Ayarlardan kontrol edin.";

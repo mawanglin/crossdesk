@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Коснитесь для выбора, измените размер двумя пальцами, коснитесь ещё раз для редактирования"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Изменить размер"</string>
     <string name="text_755651185711f539" formatted="false">"Сенсорный ввод"</string>
+    <string name="text_7013328537a0f605" formatted="false">"Токен доступа"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"Токен доступа (необязательно)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"Токен доступа недействителен или отсутствует. Проверьте его в настройках."</string>
 </resources>

@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Touchez pour sélectionner, pincez pour redimensionner, retouchez pour modifier"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Redimensionner"</string>
     <string name="text_755651185711f539" formatted="false">"Tactile natif"</string>
+    <string name="text_7013328537a0f605" formatted="false">"Jeton d’accès"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"Jeton d’accès (facultatif)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"Le jeton d’accès est invalide ou manquant. Vérifiez-le dans les paramètres."</string>
 </resources>

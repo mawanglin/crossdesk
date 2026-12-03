@@ -14657,6 +14657,62 @@
       "pt-BR": "FPS alvo",
       "tr": "Hedef FPS",
       "he": "קצב יעד"
+    },
+    "访问令牌": {
+      "zh-Hans": "访问令牌",
+      "en": "Access token",
+      "ru": "Токен доступа",
+      "zh-Hant": "存取權杖",
+      "ja": "アクセストークン",
+      "ko": "액세스 토큰",
+      "de": "Zugriffstoken",
+      "fr": "Jeton d’accès",
+      "es": "Token de acceso",
+      "pt-BR": "Token de acesso",
+      "tr": "Erişim belirteci",
+      "he": "אסימון גישה"
+    },
+    "访问令牌（可选）": {
+      "zh-Hans": "访问令牌（可选）",
+      "en": "Access token (optional)",
+      "ru": "Токен доступа (необязательно)",
+      "zh-Hant": "存取權杖（選填）",
+      "ja": "アクセストークン（任意）",
+      "ko": "액세스 토큰(선택 사항)",
+      "de": "Zugriffstoken (optional)",
+      "fr": "Jeton d’accès (facultatif)",
+      "es": "Token de acceso (opcional)",
+      "pt-BR": "Token de acesso (opcional)",
+      "tr": "Erişim belirteci (isteğe bağlı)",
+      "he": "אסימון גישה (אופציונלי)"
+    },
+    "访问令牌无效或缺失，请在设置里检查": {
+      "zh-Hans": "访问令牌无效或缺失，请在设置里检查",
+      "en": "Access token invalid or missing. Check it in settings.",
+      "ru": "Токен доступа недействителен или отсутствует. Проверьте его в настройках.",
+      "zh-Hant": "存取權杖無效或缺少，請在設定中檢查。",
+      "ja": "アクセストークンが無効か、入力されていません。設定を確認してください。",
+      "ko": "액세스 토큰이 유효하지 않거나 누락되었습니다. 설정에서 확인하세요.",
+      "de": "Das Zugriffstoken ist ungültig oder fehlt. Prüfen Sie es in den Einstellungen.",
+      "fr": "Le jeton d’accès est invalide ou manquant. Vérifiez-le dans les paramètres.",
+      "es": "El token de acceso no es válido o falta. Compruébalo en la configuración.",
+      "pt-BR": "O token de acesso é inválido ou está ausente. Verifique-o nas configurações.",
+      "tr": "Erişim belirteci geçersiz veya eksik. Ayarlardan kontrol edin.",
+      "he": "אסימון הגישה אינו תקין או חסר. יש לבדוק אותו בהגדרות."
+    },
+    "令牌被拒": {
+      "zh-Hans": "令牌被拒",
+      "en": "Token rejected",
+      "ru": "Токен отклонён",
+      "zh-Hant": "權杖遭拒",
+      "ja": "トークンが拒否されました",
+      "ko": "토큰이 거부됨",
+      "de": "Token abgelehnt",
+      "fr": "Jeton refusé",
+      "es": "Token rechazado",
+      "pt-BR": "Token rejeitado",
+      "tr": "Belirteç reddedildi",
+      "he": "האסימון נדחה"
     }
   },
   "desktop": {
@@ -14971,7 +15027,11 @@
     "host_online": "后台主机在线",
     "host_offline": "后台主机离线",
     "host_checking": "正在获取后台主机状态",
-    "host_other_session": "后台主机位于其他 Windows 会话"
+    "host_other_session": "后台主机位于其他 Windows 会话",
+    "server_access_token": "访问令牌（可选）",
+    "signal_unauthorized": "访问令牌无效或缺失，请在设置里检查",
+    "console_unauthorized": "令牌被拒",
+    "console_setting_access_token": "访问令牌"
   },
   "slint": [
     "此端口已被占用，",
@@ -15819,7 +15879,11 @@
       "通过 IP 添加",
       "显示帧率",
       "解码帧率",
-      "目标帧率"
+      "目标帧率",
+      "访问令牌",
+      "访问令牌（可选）",
+      "访问令牌无效或缺失，请在设置里检查",
+      "令牌被拒"
     ],
     "android": [
       " · 已完成",
@@ -16245,7 +16309,10 @@
       "名称无效或已存在",
       "轻点选中，双指缩放，再点编辑",
       "调整大小",
-      "原生触控"
+      "原生触控",
+      "访问令牌",
+      "访问令牌（可选）",
+      "访问令牌无效或缺失，请在设置里检查"
     ],
     "ios": [
       "%1$@ 传输失败",
@@ -16649,7 +16716,10 @@
       "名称无效或已存在",
       "轻点选中，双指缩放，再点编辑",
       "调整大小",
-      "原生触控"
+      "原生触控",
+      "访问令牌",
+      "访问令牌（可选）",
+      "访问令牌无效或缺失，请在设置里检查"
     ],
     "harmony": [
       "OpenFEC 告知",
@@ -17008,7 +17078,10 @@
       "名称无效或已存在",
       "轻点选中，双指缩放，再点编辑",
       "调整大小",
-      "原生触控"
+      "原生触控",
+      "访问令牌",
+      "访问令牌（可选）",
+      "访问令牌无效或缺失，请在设置里检查"
     ]
   }
 }

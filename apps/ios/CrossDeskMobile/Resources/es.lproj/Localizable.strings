@@ -401,3 +401,6 @@
 "轻点选中，双指缩放，再点编辑" = "Toca para seleccionar, pellizca para cambiar el tamaño y vuelve a tocar para editar";
 "调整大小" = "Cambiar tamaño";
 "原生触控" = "Toque nativo";
+"访问令牌" = "Token de acceso";
+"访问令牌（可选）" = "Token de acceso (opcional)";
+"访问令牌无效或缺失，请在设置里检查" = "El token de acceso no es válido o falta. Compruébalo en la configuración.";

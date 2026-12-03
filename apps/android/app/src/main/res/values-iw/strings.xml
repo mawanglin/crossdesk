@@ -425,4 +425,7 @@
     <string name="text_ad676972388dd903" formatted="false">"הקישו לבחירה, שנו גודל בשתי אצבעות והקישו שוב לעריכה"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"שינוי גודל"</string>
     <string name="text_755651185711f539" formatted="false">"מגע מקורי"</string>
+    <string name="text_7013328537a0f605" formatted="false">"אסימון גישה"</string>
+    <string name="text_5634fad05aace36c" formatted="false">"אסימון גישה (אופציונלי)"</string>
+    <string name="text_97d27c042c95842f" formatted="false">"אסימון הגישה אינו תקין או חסר. יש לבדוק אותו בהגדרות."</string>
 </resources>
