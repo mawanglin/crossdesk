@@ -779,5 +779,5 @@ git add deps/submodules/minirtc && git commit -m "[fnos] minirtc: access token a
   | CLI，`CROSSDESK_TOKEN=<有效>` | 通过信令登录，失败在随便填的密码（`incorrect_password`） | — |
   | CLI，`CROSSDESK_TOKEN=<错误>` | 20 毫秒内以 `access_token_rejected` 退出，提示“The server rejected the access token” | — |
 
-- 泄露检查：服务端日志和 CLI 诊断日志里没有完整令牌。客户端目录里，除了 `config.ini`，公告缓存 `announcement_catalog/*.json` 的 `scope` 也含带令牌的完整地址：minirtc 用 `uri_` 作公告缓存作用域。已改为用不带令牌的地址（minirtc `a011326`），需在下一次 CI 产物上复查。
+- 泄露检查：服务端日志和 CLI 诊断日志里没有完整令牌。客户端目录里，除了 `config.ini`，公告缓存 `announcement_catalog/*.json` 的 `scope` 也含带令牌的完整地址：minirtc 用 `uri_` 作公告缓存作用域。已改为用不带令牌的地址（minirtc `a011326`）。第二轮 CI（`7f7a78cd`，全部通过）的 Linux 包复查：令牌只在 `config.ini` 里，公告缓存 `scope` 为 `["wss://127.0.0.1:19099","<设备 ID>"]`，服务端日志 0 处。
 - CLI 的令牌格式错误提示和帮助说明原为中文，与 CLI 其余英文输出不一致，已改成英文。
