@@ -97,6 +97,7 @@ struct RTCState {
   CallbackContext identity_context;
   CallbackContext controller_context;
   std::string signal_host;
+  std::string access_token;
   int signal_port = 0;
   MiniRtcVideoDegradationPreference video_adaptation_policy =
       MiniRtcVideoDegradationPreference::MaintainResolution;
@@ -515,6 +516,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   params.use_cfg_file = false;
   CopyCString(params.signal_server_ip, sizeof(params.signal_server_ip),
               state.signal_host);
+  CopyCString(params.access_token, sizeof(params.access_token), state.access_token);
   params.signal_server_port = state.signal_port;
   CopyCString(params.log_path, sizeof(params.log_path), state.log_path);
   // iOS H.264 is provided exclusively by VideoToolbox.
@@ -661,12 +663,15 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 }
 
 - (void)configureWithSignalHost:(NSString *)host
-                     signalPort:(NSInteger)signalPort {
+                     signalPort:(NSInteger)signalPort
+                    accessToken:(NSString *)accessToken {
   NSString *trimmed = [host stringByTrimmingCharactersInSet:
                                 NSCharacterSet.whitespaceAndNewlineCharacterSet];
   const char *host_c_string = trimmed.UTF8String;
   const std::string host_value = host_c_string ? host_c_string : "";
   if (host_value.empty() || signalPort <= 0) return;
+  const char *token_c_string = accessToken.UTF8String;
+  const std::string token_value = token_c_string ? token_c_string : "";
 
   NSString *cache = NSSearchPathForDirectoriesInDomains(
                         NSCachesDirectory, NSUserDomainMask, YES)
@@ -685,6 +690,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     if (networking_generation != self->_networkingGeneration.load()) return;
     const bool unchanged = self->_state->signal_host == host_value &&
                            self->_state->signal_port == signalPort &&
+                           self->_state->access_token == token_value &&
                            self->_state->identity_peer != nullptr;
     const OSStatus migration_status = MigrateLegacyIdentityCredentials();
     [self reportIdentityStorageStatus:migration_status];
@@ -700,6 +706,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     [self destroyControllerPeer];
     [self destroyIdentityPeer];
     self->_state->signal_host = host_value;
+    self->_state->access_token = token_value;
     self->_state->signal_port = static_cast<int>(signalPort);
     self->_state->log_path = log_path;
     self->_state->identity_ready = false;
@@ -981,6 +988,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     [self destroyControllerPeer];
     [self destroyIdentityPeer];
     self->_state->signal_host.clear();
+    self->_state->access_token.clear();
     self->_state->identity_with_password.clear();
     self->_state->identity_base.clear();
   });
@@ -1455,6 +1463,13 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)handleSignalState:(CrossDeskSignalState)state
                      role:(PeerRole)role
                generation:(uint64_t)generation {
+  if (role == PeerRole::Controller && state == CrossDeskSignalStateUnauthorized) {
+    [self handleConnectionState:CrossDeskConnectionStateFailed
+                       remoteID:""
+                     generation:generation
+                         detail:@"访问令牌无效或缺失，请在设置里检查"];
+    return;
+  }
   // Only the long-lived identity peer drives presence and the home indicator.
   if (role != PeerRole::Identity || generation != _identityGeneration.load()) {
     return;

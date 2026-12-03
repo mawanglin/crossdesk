@@ -1068,6 +1068,7 @@ private struct ServerSettingsView: View {
     @State private var usesCustomServer: Bool
     @State private var customServerHost: String
     @State private var customServerPort: String
+    @State private var customServerToken: String
     @State private var serverConfigurationError: String?
     @FocusState private var focusedServerField: ServerField?
 
@@ -1081,6 +1082,7 @@ private struct ServerSettingsView: View {
         _usesCustomServer = State(initialValue: server != nil)
         _customServerHost = State(initialValue: server?.host ?? "")
         _customServerPort = State(initialValue: server.map { String($0.signalPort) } ?? "")
+        _customServerToken = State(initialValue: server?.accessToken ?? "")
     }
 
     var body: some View {
@@ -1129,6 +1131,13 @@ private struct ServerSettingsView: View {
                                 .multilineTextAlignment(.trailing)
                                 .focused($focusedServerField, equals: .port)
                                 .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
+                        }
+                        LabeledContent(NSLocalizedString("访问令牌", comment: "")) {
+                            SecureField(NSLocalizedString("访问令牌（可选）", comment: ""), text: $customServerToken)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .multilineTextAlignment(.trailing)
+                                .accessibilityLabel(NSLocalizedString("访问令牌（可选）", comment: ""))
                         }
                     }
                 } label: {
@@ -1227,6 +1236,7 @@ private struct ServerSettingsView: View {
         focusedServerField = nil
         customServerHost = ""
         customServerPort = ""
+        customServerToken = ""
         session.setCustomServer(nil)
     }
 
@@ -1242,9 +1252,15 @@ private struct ServerSettingsView: View {
             serverConfigurationError = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
             return
         }
+        let token = customServerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SignalServerConfiguration.validAccessToken(token) else {
+            serverConfigurationError = NSLocalizedString("访问令牌无效或缺失，请在设置里检查", comment: "")
+            return
+        }
+        customServerToken = token
         serverConfigurationError = nil
         customServerHost = host
         customServerPort = String(portNumber)
-        session.setCustomServer(SignalServerConfiguration(host: host, signalPort: portNumber))
+        session.setCustomServer(SignalServerConfiguration(host: host, signalPort: portNumber, accessToken: token))
     }
 }

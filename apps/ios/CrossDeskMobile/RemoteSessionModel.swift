@@ -273,6 +273,7 @@ private final class RemoteAudioPlayer {
 struct SignalServerConfiguration: Equatable {
     let host: String
     let signalPort: Int
+    var accessToken: String = ""
 
     var historyEndpoint: String { CrossDeskRTCBridge.historyEndpoint(host, port: signalPort) }
     var history: ConnectionHistory { ConnectionHistory(endpoint: historyEndpoint) }
@@ -280,17 +281,22 @@ struct SignalServerConfiguration: Equatable {
     static let official = Self(host: "api.crossdesk.cn", signalPort: 9099)
     private static let customServerKey = "crossdesk.mobile.custom-signal-server"
 
+    static func validAccessToken(_ token: String) -> Bool {
+        token.utf8.count <= 127 && token.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    }
+
     static func loadCustom() -> Self? {
         guard let saved = UserDefaults.standard.dictionary(forKey: customServerKey),
               let host = (saved["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !host.isEmpty,
               let port = saved["port"] as? Int, (1...65535).contains(port) else { return nil }
-        return Self(host: host, signalPort: port)
+        let token = (saved["token"] as? String) ?? ""
+        return Self(host: host, signalPort: port, accessToken: validAccessToken(token) ? token : "")
     }
 
     static func saveCustom(_ server: Self?) {
         if let server {
-            UserDefaults.standard.set(["host": server.host, "port": server.signalPort], forKey: customServerKey)
+            UserDefaults.standard.set(["host": server.host, "port": server.signalPort, "token": server.accessToken], forKey: customServerKey)
         } else {
             UserDefaults.standard.removeObject(forKey: customServerKey)
         }
@@ -611,11 +617,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return false
         }
         let selected = customServer ?? .official
-        // Keep the live peer for equivalent spellings of the same endpoint.
+        // 地址等价且令牌相同时，保留现有连接。
         let configuration = bridgeConfiguration.flatMap {
-            $0.historyEndpoint == selected.historyEndpoint ? $0 : nil
+            $0.historyEndpoint == selected.historyEndpoint && $0.accessToken == selected.accessToken ? $0 : nil
         } ?? selected
         if bridgeConfiguration != configuration {
+            if bridgeConfiguration != nil && !canStartConnection { resetConnection() }
             bridgeConfiguration = configuration
             signalConnected = false
             localIdentity = ""
@@ -629,7 +636,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         bridge.setVideoAdaptationPolicy(videoAdaptationPolicy.bridgeValue)
         bridge.configure(withSignalHost: configuration.host,
-                         signalPort: configuration.signalPort)
+                         signalPort: configuration.signalPort,
+                         accessToken: configuration.accessToken)
         return true
     }
 
@@ -1417,7 +1425,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         case 4: signalStatus = NSLocalizedString("信令服务重连中", comment: ""); signalHasError = false
         case 5: signalStatus = NSLocalizedString("信令服务器已关闭连接", comment: ""); signalHasError = true
         case 6: signalStatus = NSLocalizedString("TLS 证书校验失败", comment: ""); signalHasError = true
-        case 7: signalStatus = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: ""); signalHasError = true
+        case 7:
+            signalStatus = NSLocalizedString("访问令牌无效或缺失，请在设置里检查", comment: "")
+            signalHasError = true
+            if isConnecting { finishConnection(withError: signalStatus) }
+        case 8: signalStatus = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: ""); signalHasError = true
         default: signalStatus = NSLocalizedString("未知信令状态", comment: ""); signalHasError = true
         }
         if signalConnected {

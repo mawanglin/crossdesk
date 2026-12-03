@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, CrossDeskSignalState) {
   CrossDeskSignalStateReconnecting,
   CrossDeskSignalStateServerClosed,
   CrossDeskSignalStateTLSCertificateError,
+  CrossDeskSignalStateUnauthorized,
   CrossDeskSignalStateCredentialUnavailable,
 };
 
@@ -174,7 +175,8 @@ typedef struct {
     NS_SWIFT_NAME(availableUpdate(appVersion:releaseJSON:));
 
 - (void)configureWithSignalHost:(NSString *)host
-                     signalPort:(NSInteger)signalPort;
+                     signalPort:(NSInteger)signalPort
+                    accessToken:(NSString *)accessToken;
 - (void)setVideoAdaptationPolicy:(CrossDeskVideoAdaptationPolicy)policy;
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
