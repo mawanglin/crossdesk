@@ -128,3 +128,37 @@ func TestDesktopSettingsValidateSaveRestart(t *testing.T) {
 		t.Fatal("CDD_CA 为空应删除 extra.pem")
 	}
 }
+
+func TestDesktopTokenValidation(t *testing.T) {
+	base := map[string]string{"CDD_SIZE": "1920x1080", "CDD_SERVER": "custom", "CDD_HOST": "nas.example.com", "CDD_PORT": "9099"}
+	good := "cdt_" + strings.Repeat("A", 43)
+	for _, tc := range []struct {
+		v  string
+		ok bool
+	}{{"", true}, {good, true}, {"cdt_short", false}, {good + "x", false}, {"cdt_" + strings.Repeat("A", 42) + "?", false}} {
+		err := ValidateDesktop(map[string]string{"CDD_TOKEN": tc.v}, base)
+		if (err == nil) != tc.ok {
+			t.Errorf("CDD_TOKEN=%q，校验错误：%v", tc.v, err)
+		}
+	}
+}
+
+func TestDesktopInfoTokenOnlyForAdmin(t *testing.T) {
+	api, _, _ := newTestDesktop(t)
+	token := "cdt_" + strings.Repeat("A", 43)
+	if rr := doReq(api, "POST", "/status/api/settings", `{"CDD_TOKEN":"`+token+`"}`, true); rr.Code != 200 {
+		t.Fatalf("保存令牌失败：%d %s", rr.Code, rr.Body.String())
+	}
+	for _, admin := range []bool{false, true} {
+		rr := doReq(api, "GET", "/status/api/info", "", admin)
+		var info struct {
+			Settings map[string]string `json:"settings"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &info); rr.Code != 200 || err != nil {
+			t.Fatalf("读取设置失败：%d %v", rr.Code, err)
+		}
+		if value, exists := info.Settings["CDD_TOKEN"]; exists != admin || (admin && value != token) {
+			t.Fatalf("管理员身份=%t，令牌字段存在=%t，令牌内容匹配=%t", admin, exists, value == token)
+		}
+	}
+}

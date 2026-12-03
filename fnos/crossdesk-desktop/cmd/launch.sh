@@ -38,7 +38,10 @@ while IFS=$'\t' read -r src dest; do mount_args+=(--bind "$src" "$dest"); done <
 # 服务器设置：在控制台读到之前先写进 FIFO（管道缓冲），顺序必须是 地址 → 端口 → 自托管开关
 exec 3<> "$FIFO"
 if [ "$CDD_SERVER" = custom ]; then
-  printf 'settings set server_host %s\nsettings set server_port %s\nsettings set self_hosted on\n' "$CDD_HOST" "$CDD_PORT" >&3
+  host="$CDD_HOST"
+  # 官方无界面客户端没有令牌设置，把令牌写进地址（minirtc 会原样带进 wss 地址的 query）
+  [ -n "$CDD_TOKEN" ] && host="${CDD_HOST}/?token=${CDD_TOKEN}"
+  printf 'settings set server_host %s\nsettings set server_port %s\nsettings set self_hosted on\n' "$host" "$CDD_PORT" >&3
 else
   printf 'settings set self_hosted off\n' >&3
 fi

@@ -29,9 +29,10 @@ type DesktopAPI struct {
 }
 
 var (
-	desktopKeys  = []string{"CDD_SIZE", "CDD_SERVER", "CDD_HOST", "CDD_PORT"}
+	desktopKeys  = []string{"CDD_SIZE", "CDD_SERVER", "CDD_HOST", "CDD_PORT", "CDD_TOKEN"}
 	reSize       = regexp.MustCompile(`^([0-9]{3,4})x([0-9]{3,4})$`)
 	reDeskHost   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	reDeskToken  = regexp.MustCompile(`^(cdt_[A-Za-z0-9_-]{43})?$`)
 	errNoConsole = errors.New("桌面没有运行")
 )
 
@@ -82,6 +83,9 @@ func ValidateDesktop(upd, cur map[string]string) error {
 	if m["CDD_HOST"] != "" && !reDeskHost.MatchString(m["CDD_HOST"]) {
 		return errors.New("服务器地址不合法")
 	}
+	if !reDeskToken.MatchString(m["CDD_TOKEN"]) {
+		return errors.New("访问令牌格式不对（应为 cdt_ 开头的 47 位字符串）")
+	}
 	if ca, ok := upd["CDD_CA"]; ok && ca != "" {
 		ca = strings.TrimSpace(ca)
 		if len(ca) > 16*1024 || !strings.HasPrefix(ca, "-----BEGIN CERTIFICATE-----") || !strings.HasSuffix(ca, "-----END CERTIFICATE-----") {
@@ -128,6 +132,9 @@ func (a *DesktopAPI) info(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"isAdmin": admin, "state": a.Ctl.Status()["desktop"], "settings": map[string]string{}}
 	view := out["settings"].(map[string]string)
 	for _, k := range desktopKeys {
+		if k == "CDD_TOKEN" && !admin {
+			continue
+		}
 		view[k] = s[k]
 	}
 	_, caErr := os.Stat(filepath.Join(a.CADir, "extra.pem"))

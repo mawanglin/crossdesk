@@ -50,4 +50,27 @@ for i in $(seq 1 15); do case "$(state desktop)" in failed:*) break ;; esac; sle
 [ "$(state desktop)" = failed:7 ] || fail "应 failed:7，实际 $(state desktop)"
 bash "$MAIN" status && fail "失败时 status 应非 0"
 bash "$MAIN" stop
+
+echo "== 5. 自建服务器地址按需附加访问令牌"
+# 用假加载器代替 bwrap，从真实 launch.sh 的控制台输入读取启动命令。
+rootfs="$V/rootfs/test"
+mkdir -p "$rootfs/usr/lib/$LIBARCH"
+printf 'test\n' > "$TRIM_APPDEST/rootfs.id"
+touch "$rootfs/.complete"
+loader="$rootfs/usr/lib/$LIBARCH/ld-linux-test.so.1"
+cat > "$loader" <<'EOF'
+#!/bin/bash
+IFS= read -r -t 2 line || exit 1
+printf '%s\n' "$line"
+EOF
+chmod +x "$loader"
+printf 'CDD_SERVER=custom\nCDD_HOST=nas.example.com\nCDD_PORT=9099\n' > "$SETTINGS"
+bash "$PKG/cmd/launch.sh" || fail "无令牌时启动失败"
+grep -Fxq 'settings set server_host nas.example.com' "$CONSOLE_LOG" || fail "无令牌时地址应保持原样"
+
+printf -v token 'cdt_%043d' 0
+token="${token//0/A}"
+printf 'CDD_TOKEN=%s\n' "$token" >> "$SETTINGS"
+bash "$PKG/cmd/launch.sh" || fail "有令牌时启动失败"
+grep -Fxq "settings set server_host nas.example.com/?token=$token" "$CONSOLE_LOG" || fail "地址缺少访问令牌"
 echo PASS

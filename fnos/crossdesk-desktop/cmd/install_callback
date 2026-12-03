@@ -7,6 +7,6 @@ chmod 0750 "$VAR"
 chmod g+wx "$APP" 2>/dev/null || true   # 代理要在应用目录下创建 app.sock
 if [ ! -f "$SETTINGS" ]; then
   umask 077
-  printf '# 由 crossdesk-desktop 状态页维护\nCDD_SIZE=1920x1080\nCDD_SERVER=official\nCDD_HOST=\nCDD_PORT=\n' > "$SETTINGS"
+  printf '# 由 crossdesk-desktop 状态页维护\nCDD_SIZE=1920x1080\nCDD_SERVER=official\nCDD_HOST=\nCDD_PORT=\nCDD_TOKEN=\n' > "$SETTINGS"
 fi
 exit 0

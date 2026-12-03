@@ -25,7 +25,7 @@ APP_SOCK="${APP}/app.sock"
 log_msg() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null; }
 
 load_settings() {
-  CDD_SIZE=1920x1080; CDD_SERVER=official; CDD_HOST=""; CDD_PORT=""
+  CDD_SIZE=1920x1080; CDD_SERVER=official; CDD_HOST=""; CDD_PORT=""; CDD_TOKEN=""
   # shellcheck disable=SC1090
   [ -f "$SETTINGS" ] && . "$SETTINGS"
   return 0

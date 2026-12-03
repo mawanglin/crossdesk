@@ -38,6 +38,9 @@
           <label>服务器地址<input id="CDD_HOST" placeholder="例如 nas.example.com" autocomplete="off"></label>
           <label>信令端口<input id="CDD_PORT" inputmode="numeric" placeholder="9099"></label>
         </div>
+        <label class="custom">访问令牌
+          <input id="CDD_TOKEN" type="password" autocomplete="off" placeholder="在 crossdesk-server 配置页的「访问令牌」里新建后复制过来">
+        </label>
         <label class="custom">自签证书的根证书（自建服务器用自签证书时粘贴；留空不修改）
           <textarea id="CDD_CA" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
         </label>

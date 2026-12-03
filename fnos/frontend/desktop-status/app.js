@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["CDD_SERVER", "CDD_SIZE", "CDD_HOST", "CDD_PORT"];
+const FIELDS = ["CDD_SERVER", "CDD_SIZE", "CDD_HOST", "CDD_PORT", "CDD_TOKEN"];
 const STATE = { running: "运行中", stopped: "已停止" };
 let original = {}, editing = false;
 
