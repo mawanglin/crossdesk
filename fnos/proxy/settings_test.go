@@ -149,3 +149,37 @@ func TestValidateSignalAndTurnPortConflicts(t *testing.T) {
 		t.Errorf("合法组合被拒绝：%v", err)
 	}
 }
+
+func TestLimitSettings(t *testing.T) {
+	cur := DefaultSettings()
+	ok := map[string]string{
+		"CD_ALLOW_TOKENLESS": "1", "CD_TURN_SESSION_MBPS": "0", "CD_TURN_TOTAL_MBPS": "100000",
+		"CD_TURN_DEVICE_QUOTA": "10", "CD_TURN_TOTAL_QUOTA": "0", "CD_MAX_CONNECTIONS": "1",
+		"CD_CONN_PER_IP_PER_MIN": "20",
+	}
+	if err := ValidateUpdate(ok, cur); err != nil {
+		t.Fatalf("合法值被拒：%v", err)
+	}
+	bad := []map[string]string{
+		{"CD_ALLOW_TOKENLESS": "yes"}, {"CD_TURN_SESSION_MBPS": "-1"}, {"CD_TURN_TOTAL_MBPS": "100001"},
+		{"CD_TURN_DEVICE_QUOTA": "1.5"}, {"CD_MAX_CONNECTIONS": "0"}, {"CD_MAX_CONNECTIONS": "100001"},
+		{"CD_CONN_PER_IP_PER_MIN": "19"}, {"CD_CONN_PER_IP_PER_MIN": "10001"}, {"CD_TURN_TOTAL_QUOTA": "007"},
+		{"CD_INTERNAL_KEY": "abc"},
+	}
+	for _, b := range bad {
+		if err := ValidateUpdate(b, cur); err == nil {
+			t.Errorf("非法值被接受：%v", b)
+		}
+	}
+	d := DefaultSettings()
+	want := map[string]string{"CD_ALLOW_TOKENLESS": "0", "CD_TURN_SESSION_MBPS": "0", "CD_TURN_TOTAL_MBPS": "0",
+		"CD_TURN_DEVICE_QUOTA": "10", "CD_TURN_TOTAL_QUOTA": "200", "CD_MAX_CONNECTIONS": "500", "CD_CONN_PER_IP_PER_MIN": "60"}
+	for k, v := range want {
+		if d[k] != v {
+			t.Errorf("默认值 %s=%q，期望 %q", k, d[k], v)
+		}
+	}
+	if _, ok := PublicView(map[string]string{"CD_INTERNAL_KEY": "secret"})["CD_INTERNAL_KEY"]; ok {
+		t.Error("PublicView 不应返回内部密钥")
+	}
+}

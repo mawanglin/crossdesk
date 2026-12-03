@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-var secretKeys = map[string]bool{"COTURN_AUTH_SECRET": true, "COTURN_STATELESS_NONCE_SECRET": true}
+var secretKeys = map[string]bool{"COTURN_AUTH_SECRET": true, "COTURN_STATELESS_NONCE_SECRET": true, "CD_INTERNAL_KEY": true}
 
 var (
 	reHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
@@ -30,6 +30,9 @@ func DefaultSettings() map[string]string {
 		"CD_PUBLIC_HOST": "", "CD_INTERNAL_IP": "", "CD_SIGNAL_PORT": "9099", "CD_TURN_PORT": "3478",
 		"CD_MIN_PORT": "50000", "CD_MAX_PORT": "60000", "CD_CERT_SOURCE": "selfsigned", "CD_FNOS_CERT": "",
 		"CD_ADMIN_USER": "", "CD_ADMIN_PASS": "",
+		"CD_ALLOW_TOKENLESS": "0", "CD_TURN_SESSION_MBPS": "0", "CD_TURN_TOTAL_MBPS": "0",
+		"CD_TURN_DEVICE_QUOTA": "10", "CD_TURN_TOTAL_QUOTA": "200",
+		"CD_MAX_CONNECTIONS": "500", "CD_CONN_PER_IP_PER_MIN": "60",
 	}
 }
 
@@ -61,6 +64,14 @@ func port(v string, min int) error {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < min || n > 65535 || strconv.Itoa(n) != v {
 		return fmt.Errorf("端口必须是 %d–65535 的整数", min)
+	}
+	return nil
+}
+
+func intRange(v string, lo, hi int) error {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi || strconv.Itoa(n) != v {
+		return fmt.Errorf("必须是 %d–%d 的整数", lo, hi)
 	}
 	return nil
 }
@@ -105,6 +116,16 @@ func validateOne(k, v string) error {
 		if !rePass.MatchString(v) {
 			return fmt.Errorf("密码只能用字母、数字和 _.,:@%%+=/^-，最长 128 位")
 		}
+	case "CD_ALLOW_TOKENLESS":
+		if v != "0" && v != "1" {
+			return fmt.Errorf("只能是 0 或 1")
+		}
+	case "CD_TURN_SESSION_MBPS", "CD_TURN_TOTAL_MBPS", "CD_TURN_DEVICE_QUOTA", "CD_TURN_TOTAL_QUOTA":
+		return intRange(v, 0, 100000)
+	case "CD_MAX_CONNECTIONS":
+		return intRange(v, 1, 100000)
+	case "CD_CONN_PER_IP_PER_MIN":
+		return intRange(v, 20, 10000)
 	default:
 		return fmt.Errorf("不允许修改 %s", k)
 	}
