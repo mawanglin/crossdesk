@@ -5,6 +5,8 @@
 #   CI 产物不在上游 Release 上，先从 Actions 下载放进 fnos/dist/clients/<版本>*/ 或 fnos/.build/debs/。
 # - DEB 依赖里没写、但 Slint 运行时 dlopen 的库（libxkbcommon-x11、mesa）显式装上。
 # - rootfs 放在 /var/tmp（overlay），ZFS 上 dpkg 会报 EXDEV。
+# - dpkg 用 force-unsafe-io：rootfs 是一次性生成再打包的，不需要逐个文件 fsync；底层是 ZFS 时 fsync 极慢，
+#   NAS 上用 qemu 生成 arm64 rootfs 时 dpkg 两小时只装了一小部分（2026-12-06 实测）。
 # - arm64 需要能运行 aarch64 程序的环境（原生 arm64 机器，或有 qemu binfmt 的机器）；本机没有，见任务 10。
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -41,6 +43,7 @@ if [ "$(cat "${ROOTFS}/.built" 2>/dev/null)" != "$DEB_SHA" ]; then
     --aptopt='APT::Install-Recommends "false"' \
     --include="$PACKAGES" \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+    --dpkgopt='force-unsafe-io' \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-exclude=/usr/share/info/*' \
     --customize-hook="copy-in ${WORK}/crossdesk.deb /tmp" \
     --customize-hook='chroot "$1" sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/crossdesk.deb && rm -f /tmp/crossdesk.deb"' \
