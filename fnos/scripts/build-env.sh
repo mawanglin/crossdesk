@@ -23,6 +23,9 @@ if [ ! -e "${CHROOT_DIR}/usr/share/keyrings/debian-archive-keyring.pgp" ]; then
   sudo cp /usr/share/keyrings/debian-archive-keyring.pgp /usr/share/keyrings/debian-archive-keyring.gpg "${CHROOT_DIR}/usr/share/keyrings/"
 fi
 
+# chroot_run 把根只读绑进 bwrap，挂载点必须事先存在，否则报 "Can't mkdir /src: Read-only file system"。
+sudo mkdir -p "${CHROOT_DIR}${CHROOT_SRC}" "${CHROOT_DIR}/build"
+
 log "安装构建依赖（amd64 + arm64 交叉）"
 chroot_root '
 set -e

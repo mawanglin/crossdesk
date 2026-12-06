@@ -51,3 +51,7 @@ table.tokens td, table.tokens th { padding: 6px 4px; text-align: left; border-bo
 table.tokens .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 button.small { padding: 2px 8px; font-size: 12px; margin: 0 4px 4px 0; }
 label.check { display: flex; gap: 8px; align-items: center; }
+#tokens-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+#tokens-form button { padding-top: 0; padding-bottom: 0; height: 38px; align-self: end; }
+#tokens-form input { height: 38px; }
+@media (max-width: 560px) { #tokens-form { grid-template-columns: minmax(0, 1fr) auto; } }
