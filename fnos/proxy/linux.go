@@ -52,7 +52,7 @@ func runSet(path string, args []string) error {
 // WebOnlyHandler 只提供 Web 控制端：/config.js 按当前配置生成，其余是 webDir 下的静态文件（不列目录）。
 // 每次请求读取配置，所以登录密码改了立即生效。
 func WebOnlyHandler(settingsFile, webDir string) http.Handler {
-	return &webOnly{settings: settingsFile, files: http.FileServer(noListFS{http.Dir(webDir)}), fails: map[string]*authFail{}}
+	return &webOnly{settings: settingsFile, files: staticFiles(webDir), fails: map[string]*authFail{}}
 }
 
 type authFail struct {

@@ -101,9 +101,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(WebConfigJS(s)))
 	case strings.HasPrefix(p, "/config/"):
-		http.StripPrefix(rt.Prefix+"/config", http.FileServer(noListFS{http.Dir(rt.ConfigDir)})).ServeHTTP(w, r)
+		http.StripPrefix(rt.Prefix+"/config", staticFiles(rt.ConfigDir)).ServeHTTP(w, r)
 	case strings.HasPrefix(p, "/web/"):
-		http.StripPrefix(rt.Prefix+"/web", http.FileServer(noListFS{http.Dir(rt.WebDir)})).ServeHTTP(w, r)
+		http.StripPrefix(rt.Prefix+"/web", staticFiles(rt.WebDir)).ServeHTTP(w, r)
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || strings.HasPrefix(p, "/api/admin/"):
 		rt.admin(w, r, p)
 	default:
@@ -142,6 +142,16 @@ func (rt *Router) admin(w http.ResponseWriter, r *http.Request, p string) {
 	ctx := context.WithValue(r.Context(), upstreamKey{}, target)
 	ctx = context.WithValue(ctx, pathKey{}, p)
 	rt.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// staticFiles 提供页面静态文件。设 no-cache：浏览器每次都按 Last-Modified 向服务器确认，
+// 升级后不会继续用缓存里的旧 style.css / app.js（没设时浏览器会按文件年龄自行缓存一段时间）。
+func staticFiles(dir string) http.Handler {
+	files := http.FileServer(noListFS{http.Dir(dir)})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
 }
 
 // noListFS 不列目录：目录里没有 index.html 时当作不存在。

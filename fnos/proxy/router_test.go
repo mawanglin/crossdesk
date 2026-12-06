@@ -34,8 +34,13 @@ func TestRootRedirectsToConfig(t *testing.T) {
 
 func TestStaticAndConfigJS(t *testing.T) {
 	r := newTestRouter(t, "")
-	if b := get(r, "/app/crossdesk-server/config/").Body.String(); b != "CFG" {
+	cfg := get(r, "/app/crossdesk-server/config/")
+	if b := cfg.Body.String(); b != "CFG" {
 		t.Fatal(b)
+	}
+	// 静态页面每次都向服务器确认，升级后不会继续用缓存里的旧样式。
+	if cc := cfg.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("Cache-Control = %q", cc)
 	}
 	if b := get(r, "/app/crossdesk-server/web/").Body.String(); b != "WEB" {
 		t.Fatal(b)

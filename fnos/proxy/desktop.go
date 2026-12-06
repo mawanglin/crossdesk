@@ -295,7 +295,7 @@ func (rt *DesktopRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.URL.Path = p
 		rt.API.ServeHTTP(w, c)
 	case strings.HasPrefix(p, "/status/"):
-		http.StripPrefix(rt.Prefix+"/status", http.FileServer(noListFS{http.Dir(rt.PageDir)})).ServeHTTP(w, r)
+		http.StripPrefix(rt.Prefix+"/status", staticFiles(rt.PageDir)).ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)
 	}
