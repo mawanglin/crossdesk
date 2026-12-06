@@ -1,37 +1,39 @@
 #!/bin/bash
 # 生成被控端 rootfs 并打成 fnos/.build/desktop-<arch>/rootfs.tgz + rootfs.id。
 # 用法：build-desktop-rootfs.sh <amd64|arm64>
-# - 官方 DEB 固定版本和 sha256；DEB 依赖里没写、但 Slint 运行时 dlopen 的库（libxkbcommon-x11、mesa）显式装上。
+# - 客户端 DEB 用本分支 CI 编出的 xfce 版（带访问令牌和 reregister），固定版本和 sha256；
+#   CI 产物不在上游 Release 上，先从 Actions 下载放进 fnos/dist/clients/<版本>*/ 或 fnos/.build/debs/。
+# - DEB 依赖里没写、但 Slint 运行时 dlopen 的库（libxkbcommon-x11、mesa）显式装上。
 # - rootfs 放在 /var/tmp（overlay），ZFS 上 dpkg 会报 EXDEV。
 # - arm64 需要能运行 aarch64 程序的环境（原生 arm64 机器，或有 qemu binfmt 的机器）；本机没有，见任务 10。
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set -euo pipefail
 ARCH="${1:?用法：build-desktop-rootfs.sh <amd64|arm64>}"
-CD_VER="v1.7.8-1-20261201"
+CD_VER="v1.7.8-3-20261203"   # CI run 47137538292（提交 e18a6b37）
 case "$ARCH" in
-  amd64) DEB_SHA=bcc14e74517aa5a3f2a7560d9ac67f00a9d8977d976306a42df7da4e0c258528 ;;
-  arm64) DEB_SHA=7d8f1918d49545be8e18ad34d2680ce3e5912195fc2dda7567fef2f63cc7a4ac ;;
+  amd64) DEB_SHA=bb08a659eee44651db914ab8b52feafdc95236800a8359ddbd7578e1fac03c8c ;;
+  arm64) DEB_SHA=e374f382549d80e36c245df25c977586a4367a008f2fb5eb1d81dbf2e7018226 ;;
   *) die "不支持的架构：$ARCH" ;;
 esac
 DEB="crossdesk-virtual-desktop-xfce-linux-${ARCH}-${CD_VER}.deb"
-DEB_URL="https://github.com/kunkundi/crossdesk/releases/download/${CD_VER}/${DEB}"
 WORK="${DESKTOP_WORK:-/var/tmp/crossdesk-fnos/desktop-${ARCH}}"
 ROOTFS="${WORK}/rootfs"
 OUT="${BUILD_DIR}/desktop-${ARCH}"
 mkdir -p "${BUILD_DIR}/debs" "$OUT"
 
 if [ ! -f "${BUILD_DIR}/debs/${DEB}" ]; then
-  log "下载 ${DEB}"
-  curl -fsSL -o "${BUILD_DIR}/debs/${DEB}.part" "$DEB_URL"
-  mv "${BUILD_DIR}/debs/${DEB}.part" "${BUILD_DIR}/debs/${DEB}"
+  src="$(ls -1 "${FNOS_DIR}"/dist/clients/*/"${DEB}" 2>/dev/null | head -n 1 || true)"
+  [ -n "$src" ] || die "找不到 ${DEB}：从 GitHub Actions 下载该 CI 产物，放进 fnos/dist/clients/${CD_VER}*/ 或 ${BUILD_DIR}/debs/"
+  cp "$src" "${BUILD_DIR}/debs/${DEB}"
 fi
 echo "${DEB_SHA}  ${BUILD_DIR}/debs/${DEB}" | sha256sum -c - >/dev/null || die "${DEB} 校验失败"
 
 PACKAGES="ca-certificates,tzdata,locales,bubblewrap,bsdutils,procps,dbus,dbus-x11,xauth,xvfb,xfce4,xfce4-terminal,x11-xserver-utils"
 PACKAGES="${PACKAGES},fonts-noto-cjk,fcitx5,fcitx5-chinese-addons,libxkbcommon-x11-0,libxkbcommon0,libgl1-mesa-dri,libegl-mesa0,libglx-mesa0"
 
-if [ ! -f "${ROOTFS}/.built" ]; then
+# .built 里记着装进去的 DEB 的 sha256；换了 DEB 就重建 rootfs，不复用旧客户端。
+if [ "$(cat "${ROOTFS}/.built" 2>/dev/null)" != "$DEB_SHA" ]; then
   log "生成 rootfs（${ARCH}）：${ROOTFS}"
   sudo rm -rf "$ROOTFS"; sudo mkdir -p "$WORK"
   sudo cp "${BUILD_DIR}/debs/${DEB}" "${WORK}/crossdesk.deb"
@@ -47,7 +49,7 @@ if [ ! -f "${ROOTFS}/.built" ]; then
     "deb http://deb.debian.org/debian bookworm main" \
     "deb http://deb.debian.org/debian bookworm-updates main" \
     "deb http://deb.debian.org/debian-security bookworm-security main"
-  sudo touch "${ROOTFS}/.built"
+  echo "$DEB_SHA" | sudo tee "${ROOTFS}/.built" >/dev/null
 fi
 
 log "整理 rootfs"
