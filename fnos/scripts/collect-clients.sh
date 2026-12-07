@@ -171,6 +171,9 @@ def collect(run_id, version):
                     if prefix == "crossdesk-ios-arm64-unsigned" and file.suffix == ".zip":
                         package_ios(file, staging / file.with_suffix(".ipa").name)
 
+        # The upstream workflow only packages Linux clients as deb; repack them as rpm.
+        subprocess.run(["bash", "fnos/scripts/pack-client-rpm.sh", str(staging)], check=True)
+
         checksums = []
         for file in sorted(staging.iterdir()):
             with file.open("rb") as stream:

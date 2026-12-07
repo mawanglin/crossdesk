@@ -7,6 +7,7 @@
 | `crossdesk-server` fpk | 信令 + Coturn + Web 控制端 + 配置页（x86_64 / arm64 合一） | 真机测试中 |
 | `crossdesk-server` deb / rpm / tar.gz | 同一套服务端的通用 Linux 版（amd64 / arm64），用 `crossdesk-server-ctl` 配置，见 [linux/README.md](linux/README.md) | 已在 Debian 11/12、Rocky 9 测试 |
 | `crossdesk-desktop` fpk | NAS 虚拟桌面被控端（Debian 12 rootfs + Xfce） | 真机测试中（x86_64） |
+| 客户端 rpm | 把 CI 的 Linux 客户端 deb（普通版、XFCE 虚拟桌面版，amd64 / arm64）转成 rpm，内容相同；需要 glibc ≥ 2.31（RHEL / Rocky 9 及以上），XFCE 版在 RHEL 系要先装 EPEL；不支持客户端内置的自动更新 | x86_64 已在 Rocky 9 测试 |
 
 ## 构建
 
@@ -23,6 +24,12 @@
     bash fnos/scripts/tests/linux-server-smoke.sh <rootfs> fnos/dist/linux/<包>   # deb / rpm / tar.gz
 
 rootfs 可用 `mmdebstrap` 生成 Debian 11/12，或解开 Rocky 官方的 Container-Base 镜像。
+
+客户端安装包从 GitHub Actions 收集，Linux 客户端会顺带转出 rpm（上游只打 deb）：
+
+    bash fnos/scripts/collect-clients.sh <run_id> <版本，如 v1.7.8-3-20261203>   # → fnos/dist/clients/<版本>/
+    bash fnos/scripts/pack-client-rpm.sh fnos/dist/clients/<版本>                # 单独补 rpm
+    bash fnos/scripts/tests/linux-client-rpm-smoke.sh <Rocky rootfs> <crossdesk rpm> [XFCE 版 rpm]
 
 本机 /usr 是易失的（容器重置会丢 apt 装的包），Go 和 fnpack 放在 ~/.local；构建在 Debian 12 环境 /var/tmp/crossdesk-fnos/bookworm-amd64（易失，用 build-env.sh 重建；xmake 和包缓存在持久的 ~/.cache/crossdesk-fnos/home） 里进行。
 
